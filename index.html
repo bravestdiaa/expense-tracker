@@ -8,6 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <meta name="theme-color" content="#2f6bff">
+  <link rel="manifest" href="./manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="مصروفاتي">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 </head>
 <body>
 
@@ -20,6 +28,7 @@
     <input id="login-pw" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
     <label class="check"><input id="login-remember" type="checkbox"> تذكرني على هذا الجهاز</label>
     <button class="btn primary block" type="submit">دخول</button>
+    <button type="button" class="btn install-btn install-login hidden"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg> ثبّت التطبيق</button>
     <p id="login-err" class="err-text"></p>
   </form>
 </div>
@@ -30,6 +39,7 @@
     <div class="brand">💰 مصروفاتي</div>
     <div class="top-actions">
       <span id="sync" class="sync"></span>
+      <button type="button" class="btn-install-top install-btn hidden" title="ثبّت التطبيق"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="install-label"> ثبّت التطبيق</span></button>
       <button id="btn-refresh" class="btn-icon" title="تحديث">⟳</button>
     </div>
   </header>
@@ -227,5 +237,34 @@
 
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script>
+/* ===== PWA: تسجيل Service Worker وزر التثبيت ===== */
+(function () {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function (e) { console.warn('SW registration failed', e); });
+    });
+  }
+  var deferredPrompt = null;
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.install-btn'));
+  var installed = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  function setVisible(v) { btns.forEach(function (b) { b.classList.toggle('hidden', !v); }); }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    if (!installed) setVisible(true);
+  });
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!deferredPrompt) return;
+      var p = deferredPrompt;
+      deferredPrompt = null;
+      p.prompt();
+      p.userChoice.then(function (c) { if (c && c.outcome === 'accepted') setVisible(false); });
+    });
+  });
+  window.addEventListener('appinstalled', function () { installed = true; deferredPrompt = null; setVisible(false); });
+})();
+</script>
 </body>
 </html>
