@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>مصروفاتي - تتبع المصروفات</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ شاشة الدخول ============ -->
+<div id="login" class="login hidden">
+  <form id="login-form" class="card login-card">
+    <div class="logo">💰</div>
+    <h1>مصروفاتي</h1>
+    <p class="muted">أدخل كلمة المرور للوصول إلى بياناتك</p>
+    <input id="login-pw" type="password" placeholder="كلمة المرور" autocomplete="current-password" required>
+    <label class="check"><input id="login-remember" type="checkbox"> تذكرني على هذا الجهاز</label>
+    <button class="btn primary block" type="submit">دخول</button>
+    <p id="login-err" class="err-text"></p>
+  </form>
+</div>
+
+<!-- ============ التطبيق ============ -->
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="brand">💰 مصروفاتي</div>
+    <div class="top-actions">
+      <span id="sync" class="sync"></span>
+      <button id="btn-refresh" class="btn-icon" title="تحديث">⟳</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button data-view="dashboard" class="active">🏠 الرئيسية</button>
+    <button data-view="add">➕ إضافة</button>
+    <button data-view="log">📋 السجل</button>
+    <button data-view="query">🔎 استعلامات</button>
+    <button data-view="credit">💳 الكريديت</button>
+    <button data-view="loans">🤝 الاقتراض</button>
+    <button data-view="settings">⚙️ الإعدادات</button>
+  </nav>
+
+  <main>
+    <!-- الرئيسية -->
+    <section id="view-dashboard" class="view"></section>
+
+    <!-- إضافة / تعديل -->
+    <section id="view-add" class="view hidden">
+      <form id="tx-form" class="card">
+        <div class="card-head">
+          <h2 id="form-title">إضافة عملية</h2>
+          <button type="button" id="btn-cancel-edit" class="btn ghost hidden">إلغاء التعديل</button>
+        </div>
+
+        <div class="seg">
+          <label><input type="radio" name="kind" value="expense" checked><span>🔻 مصروف</span></label>
+          <label><input type="radio" name="kind" value="income"><span>🔺 إيراد</span></label>
+        </div>
+
+        <div class="grid2">
+          <div class="field">
+            <label>التاريخ</label>
+            <input id="f-date" type="date" required>
+          </div>
+
+          <div class="field only-expense">
+            <label>نوع المصروف</label>
+            <select id="f-category">
+              <option value="lada">🚗 سيارة لادا</option>
+              <option value="logan">🚙 سيارة لوجان</option>
+              <option value="other">🧾 مصروفات أخرى</option>
+            </select>
+          </div>
+
+          <div class="field only-income hidden">
+            <label>نوع الإيراد</label>
+            <select id="f-incomeType">
+              <option value="salary">راتب</option>
+              <option value="gift">هدية</option>
+              <option value="advance">سلفة</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label id="source-label">المصدر الرئيسي</label>
+            <input id="f-source" list="dl-sources" placeholder="مثال: بنزين، صيانة، بقالة..." required>
+            <datalist id="dl-sources"></datalist>
+          </div>
+
+          <div class="field only-expense">
+            <label>طريقة الدفع</label>
+            <select id="f-method">
+              <option value="cash">💵 كاش</option>
+              <option value="debit">💳 فيزا Debit</option>
+              <option value="prepaid">💳 فيزا Prepaid</option>
+              <option value="credit">🏦 كريديت</option>
+              <option value="instapay">📲 انستاباي صادر</option>
+              <option value="loan">🤝 اقتراض</option>
+            </select>
+          </div>
+
+          <div class="field hidden" id="cp-field">
+            <label id="cp-label">المُقرض</label>
+            <input id="f-counterparty" list="dl-cp" placeholder="اسم الشخص / الجهة">
+            <datalist id="dl-cp"></datalist>
+          </div>
+        </div>
+
+        <!-- بنود فرعية -->
+        <div class="sub only-expense">
+          <div class="sub-head">
+            <strong>بنود فرعية <span class="muted">(اختياري)</span></strong>
+            <button type="button" id="btn-add-item" class="btn small">+ إضافة بند</button>
+          </div>
+          <div id="items-list"></div>
+          <datalist id="dl-items"></datalist>
+          <div id="items-total" class="muted small"></div>
+        </div>
+
+        <!-- بيانات السيارة -->
+        <div id="car-fields" class="sub hidden">
+          <div class="sub-head"><strong>🚗 بيانات السيارة <span class="muted">(اختياري)</span></strong></div>
+          <div class="grid2">
+            <div class="field">
+              <label>قراءة العداد (كم)</label>
+              <input id="f-odometer" type="number" min="0" step="1" placeholder="مثال: 125400">
+              <small id="odo-hint" class="muted"></small>
+            </div>
+          </div>
+          <div id="fuel-fields" class="grid2 hidden">
+            <div class="field">
+              <label>نوع البنزين</label>
+              <select id="f-fuelType">
+                <option value="">— غير محدد —</option>
+                <option value="80">بنزين 80</option>
+                <option value="92">بنزين 92</option>
+                <option value="95">بنزين 95</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>هل تم تفويل السيارة؟</label>
+              <select id="f-fullTank">
+                <option value="">— غير محدد —</option>
+                <option value="yes">نعم، تفويل كامل</option>
+                <option value="no">لا، تفويل جزئي</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div class="field">
+            <label>المبلغ الإجمالي (ج.م)</label>
+            <input id="f-amount" type="number" min="0" step="0.01" placeholder="0.00" inputmode="decimal">
+          </div>
+          <div class="field">
+            <label>ملاحظات</label>
+            <input id="f-notes" placeholder="اختياري">
+          </div>
+        </div>
+
+        <button id="btn-save" class="btn primary block" type="submit">💾 حفظ</button>
+      </form>
+    </section>
+
+    <!-- السجل -->
+    <section id="view-log" class="view hidden">
+      <div class="card">
+        <div class="card-head"><h2>سجل العمليات</h2><span id="log-total" class="pill"></span></div>
+        <div class="filters">
+          <input id="l-search" placeholder="🔍 بحث في المصدر/البنود/الملاحظات">
+          <select id="l-kind"><option value="">كل العمليات</option><option value="expense">مصروفات</option><option value="income">إيرادات</option></select>
+          <select id="l-cat"><option value="">كل الأنواع</option><option value="lada">لادا</option><option value="logan">لوجان</option><option value="other">أخرى</option></select>
+          <select id="l-method"><option value="">كل طرق الدفع</option></select>
+          <input id="l-from" type="date" title="من">
+          <input id="l-to" type="date" title="إلى">
+        </div>
+        <div id="log-list"></div>
+      </div>
+    </section>
+
+    <!-- الاستعلامات -->
+    <section id="view-query" class="view hidden">
+      <div class="card">
+        <h2>الاستعلامات</h2>
+        <div class="filters">
+          <select id="q-type">
+            <option value="item">مصروفات بند معين</option>
+            <option value="expenses">مصروفات فترة</option>
+            <option value="income">إيرادات فترة</option>
+            <option value="loans">قروض فترة</option>
+          </select>
+          <input id="q-item" list="dl-allitems" placeholder="اسم البند (مثال: بنزين)">
+          <datalist id="dl-allitems"></datalist>
+          <select id="q-cat"><option value="">كل الأنواع</option><option value="lada">لادا</option><option value="logan">لوجان</option><option value="other">أخرى</option></select>
+          <input id="q-from" type="date" title="من">
+          <input id="q-to" type="date" title="إلى">
+        </div>
+        <div class="quick">
+          <button class="btn small" data-range="month">هذا الشهر</button>
+          <button class="btn small" data-range="lastmonth">الشهر الماضي</button>
+          <button class="btn small" data-range="3m">آخر 3 شهور</button>
+          <button class="btn small" data-range="year">هذه السنة</button>
+          <button class="btn small" data-range="all">كل الفترات</button>
+          <button id="btn-query" class="btn primary">عرض النتائج</button>
+        </div>
+      </div>
+      <div id="q-results"></div>
+    </section>
+
+    <!-- الكريديت -->
+    <section id="view-credit" class="view hidden"></section>
+
+    <!-- الاقتراض -->
+    <section id="view-loans" class="view hidden"></section>
+
+    <!-- الإعدادات -->
+    <section id="view-settings" class="view hidden"></section>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
