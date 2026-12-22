@@ -1,5 +1,5 @@
 // Service Worker لتطبيق مصروفاتي (PWA)
-const CACHE = 'masroufaty-v1';
+const CACHE = 'masroufaty-v2';
 const SHELL = [
   './',
   './index.html',

@@ -45,8 +45,8 @@
   </header>
 
   <nav class="tabs">
-    <button data-view="dashboard" class="active">🏠 الرئيسية</button>
-    <button data-view="add">➕ إضافة</button>
+    <button data-view="dashboard">🏠 الرئيسية</button>
+    <button data-view="add" class="active">➕ إضافة</button>
     <button data-view="log">📋 السجل</button>
     <button data-view="query">🔎 استعلامات</button>
     <button data-view="credit">💳 الكريديت</button>
@@ -56,124 +56,42 @@
 
   <main>
     <!-- الرئيسية -->
-    <section id="view-dashboard" class="view"></section>
+    <section id="view-dashboard" class="view hidden"></section>
 
     <!-- إضافة / تعديل -->
-    <section id="view-add" class="view hidden">
-      <form id="tx-form" class="card">
+    <!-- إضافة / تعديل (معالج خطوة بخطوة) -->
+    <section id="view-add" class="view">
+      <form id="tx-form" class="card wiz" novalidate>
         <div class="card-head">
           <h2 id="form-title">إضافة عملية</h2>
           <button type="button" id="btn-cancel-edit" class="btn ghost hidden">إلغاء التعديل</button>
         </div>
+        <div id="wiz-progress" class="wiz-progress"></div>
+        <div id="wiz-chips" class="wiz-chips"></div>
+        <div id="wiz-body" class="wiz-body"></div>
 
-        <div class="seg">
-          <label><input type="radio" name="kind" value="expense" checked><span>🔻 مصروف</span></label>
-          <label><input type="radio" name="kind" value="income"><span>🔺 إيراد</span></label>
-        </div>
-
-        <div class="grid2">
-          <div class="field">
-            <label>التاريخ</label>
-            <input id="f-date" type="date" required>
-          </div>
-
-          <div class="field only-expense">
-            <label>نوع المصروف</label>
-            <select id="f-category">
-              <option value="lada">🚗 سيارة لادا</option>
-              <option value="logan">🚙 سيارة لوجان</option>
-              <option value="other">🧾 مصروفات أخرى</option>
-            </select>
-          </div>
-
-          <div class="field only-income hidden">
-            <label>نوع الإيراد</label>
-            <select id="f-incomeType">
-              <option value="salary">راتب</option>
-              <option value="gift">هدية</option>
-              <option value="advance">سلفة</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label id="source-label">المصدر الرئيسي</label>
-            <input id="f-source" list="dl-sources" placeholder="مثال: بنزين، صيانة، بقالة..." required>
-            <datalist id="dl-sources"></datalist>
-          </div>
-
-          <div class="field only-expense">
-            <label>طريقة الدفع</label>
-            <select id="f-method">
-              <option value="cash">💵 كاش</option>
-              <option value="debit">💳 فيزا Debit</option>
-              <option value="prepaid">💳 فيزا Prepaid</option>
-              <option value="credit">🏦 كريديت</option>
-              <option value="instapay">📲 انستاباي صادر</option>
-              <option value="loan">🤝 اقتراض</option>
-            </select>
-          </div>
-
-          <div class="field hidden" id="cp-field">
-            <label id="cp-label">المُقرض</label>
-            <input id="f-counterparty" list="dl-cp" placeholder="اسم الشخص / الجهة">
-            <datalist id="dl-cp"></datalist>
-          </div>
-        </div>
-
-        <!-- بنود فرعية -->
-        <div class="sub only-expense">
-          <div class="sub-head">
-            <strong>بنود فرعية <span class="muted">(اختياري)</span></strong>
-            <button type="button" id="btn-add-item" class="btn small">+ إضافة بند</button>
-          </div>
+        <!-- حقول البيانات (تُدار بواسطة المعالج) -->
+        <div id="wiz-store" class="hidden" aria-hidden="true">
+          <input type="radio" name="kind" value="expense" checked>
+          <input type="radio" name="kind" value="income">
+          <input id="f-date" type="date">
+          <select id="f-category"><option value="lada">لادا</option><option value="logan">لوجان</option><option value="other">مصروفات</option></select>
+          <select id="f-incomeType"><option value="salary">راتب</option><option value="gift">هدية</option><option value="advance">سلفة</option></select>
+          <input id="f-source">
+          <select id="f-method"><option value="cash">كاش</option><option value="debit">فيزا Debit</option><option value="prepaid">فيزا Prepaid</option><option value="credit">كريديت</option><option value="instapay">انستاباي صادر</option><option value="loan">اقتراض</option></select>
+          <input id="f-counterparty">
+          <input id="f-odometer" type="number">
+          <select id="f-fuelType"><option value=""></option><option value="80">80</option><option value="92">92</option><option value="95">95</option></select>
+          <select id="f-fullTank"><option value=""></option><option value="yes">كامل</option><option value="no">جزئي</option></select>
+          <input id="f-amount" type="number">
+          <input id="f-notes">
           <div id="items-list"></div>
-          <datalist id="dl-items"></datalist>
-          <div id="items-total" class="muted small"></div>
+          <div id="items-total"></div>
+          <small id="odo-hint"></small>
+          <span id="source-label"></span><span id="cp-label"></span>
+          <datalist id="dl-sources"></datalist><datalist id="dl-items"></datalist><datalist id="dl-cp"></datalist>
         </div>
-
-        <!-- بيانات السيارة -->
-        <div id="car-fields" class="sub hidden">
-          <div class="sub-head"><strong>🚗 بيانات السيارة <span class="muted">(اختياري)</span></strong></div>
-          <div class="grid2">
-            <div class="field">
-              <label>قراءة العداد (كم)</label>
-              <input id="f-odometer" type="number" min="0" step="1" placeholder="مثال: 125400">
-              <small id="odo-hint" class="muted"></small>
-            </div>
-          </div>
-          <div id="fuel-fields" class="grid2 hidden">
-            <div class="field">
-              <label>نوع البنزين</label>
-              <select id="f-fuelType">
-                <option value="">— غير محدد —</option>
-                <option value="80">بنزين 80</option>
-                <option value="92">بنزين 92</option>
-                <option value="95">بنزين 95</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>هل تم تفويل السيارة؟</label>
-              <select id="f-fullTank">
-                <option value="">— غير محدد —</option>
-                <option value="yes">نعم، تفويل كامل</option>
-                <option value="no">لا، تفويل جزئي</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid2">
-          <div class="field">
-            <label>المبلغ الإجمالي (ج.م)</label>
-            <input id="f-amount" type="number" min="0" step="0.01" placeholder="0.00" inputmode="decimal">
-          </div>
-          <div class="field">
-            <label>ملاحظات</label>
-            <input id="f-notes" placeholder="اختياري">
-          </div>
-        </div>
-
-        <button id="btn-save" class="btn primary block" type="submit">💾 حفظ</button>
+        <button id="btn-save" class="hidden" type="submit" tabindex="-1">💾 حفظ</button>
       </form>
     </section>
 

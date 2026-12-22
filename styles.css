@@ -129,3 +129,50 @@ td.nowrap{white-space:nowrap}
 .btn-install-top{font:inherit;font-size:.82rem;font-weight:600;color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:.25rem .75rem;cursor:pointer;white-space:nowrap}
 .btn-install-top:hover{background:rgba(255,255,255,.26)}
 @media (max-width:600px){.btn-install-top{padding:.25rem .5rem}.btn-install-top .install-label{display:none}}
+
+/* ===== معالج الإضافة ===== */
+.wiz{max-width:640px;margin:0 auto 1rem}
+.wiz-progress{margin:.2rem 0 .6rem}
+.wiz-bar{height:8px;background:var(--bg);border-radius:9px;overflow:hidden}
+.wiz-bar>i{display:block;height:100%;background:linear-gradient(90deg,#2f6bff,#5b4bff);border-radius:9px;transition:width .25s}
+.wiz-step-lbl{margin-top:.3rem;text-align:center}
+.wiz-chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.6rem}
+.wiz-chip{font:inherit;font-size:.82rem;font-weight:600;border:1px solid var(--line);background:#f8faff;color:var(--primary);border-radius:999px;padding:.15rem .7rem;cursor:pointer}
+.wiz-q{font-weight:700;font-size:1.05rem;margin:.6rem 0 .6rem;text-align:center}
+.wiz-kind{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:.4rem 0 1rem}
+.wiz-big{font:inherit;font-weight:700;font-size:1.25rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3rem;min-height:130px;border-radius:18px;border:2px solid var(--line);background:#fff;cursor:pointer;transition:transform .12s,box-shadow .12s}
+.wiz-big:active{transform:scale(.97)}
+.wiz-big.exp{border-color:#f5c2c5;background:#fff7f7;color:#dc2626}
+.wiz-big.inc{border-color:#b7e4c7;background:#f5fdf8;color:#16a34a}
+.wiz-big.exp.sel{border-color:#dc2626;box-shadow:0 0 0 3px #fee2e2}
+.wiz-big.inc.sel{border-color:#16a34a;box-shadow:0 0 0 3px #dcfce7}
+.wiz-arrow{width:44px;height:44px}
+.wiz-choices{display:grid;gap:.6rem;margin-bottom:.6rem}
+.wiz-choices.three{grid-template-columns:repeat(3,1fr)}
+.wiz-choices.two{grid-template-columns:repeat(2,1fr)}
+.wiz-choice{font:inherit;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;min-height:92px;padding:.5rem .3rem;border:2px solid var(--line);border-radius:16px;background:#fff;color:var(--text);cursor:pointer;white-space:normal;transition:transform .12s}
+.wiz-choice:active{transform:scale(.97)}
+.wiz-choice .ic{font-size:1.6rem}
+.wiz-choice small{font-weight:400;font-size:.75rem}
+.wiz-choice.sel{border-color:var(--primary);background:var(--primary-2);color:var(--primary)}
+.wiz-other{border:1px dashed #cdd8f3;border-radius:14px;padding:.6rem .8rem;margin:.4rem 0 .6rem}
+.wiz-other.sel{border-color:var(--primary);background:var(--primary-2)}
+.wiz-other label{font-weight:600;font-size:.9rem;display:block;margin-bottom:.3rem}
+.wiz-row{display:flex;gap:.5rem}
+.wiz-amount{font-size:2.2rem;font-weight:700;text-align:center;padding:.8rem;margin-bottom:.8rem;border-radius:16px}
+.wiz-taps{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.6rem}
+.wiz-tap{font:inherit;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--text);border-radius:999px;padding:.4rem .9rem;cursor:pointer}
+.wiz-tap.sel{background:var(--primary);border-color:var(--primary);color:#fff}
+.wiz-mt{margin-top:.7rem}
+.wiz-extra{border:1px dashed #cdd8f3;border-radius:12px;padding:.6rem .8rem;margin:.9rem 0;background:#f8faff}
+.wiz-extra summary{cursor:pointer;font-weight:700}
+.wiz-two-btns{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.wiz-next{margin-top:.8rem;padding:.75rem}
+.wiz-back{display:block;margin:.8rem auto 0;color:var(--muted)}
+.wiz-summary{border:1px solid var(--line);border-radius:14px;overflow:hidden;border-top:4px solid var(--red)}
+.wiz-summary.inc{border-top-color:var(--green)}
+.wiz-srow{font:inherit;width:100%;display:grid;grid-template-columns:auto 1fr auto;gap:.6rem;align-items:center;text-align:right;background:#fff;border:0;border-bottom:1px solid var(--line);padding:.65rem .8rem;cursor:pointer}
+.wiz-srow:last-child{border-bottom:0}
+.wiz-srow strong{text-align:left;word-break:break-word}
+.wiz-edit{color:var(--muted);font-size:.85rem}
+@media (max-width:420px){.wiz-big{min-height:112px;font-size:1.1rem}.wiz-choice{min-height:80px;font-size:.92rem}}

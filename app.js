@@ -10,7 +10,7 @@ const DEFAULT_SETTINGS = { statementDay: 25, dueDay: 15 };
 
 const state = {
   tx: [], payments: [], settings: { ...DEFAULT_SETTINGS },
-  editingId: null, view: 'dashboard'
+  editingId: null, view: 'add'
 };
 
 const L = {
@@ -170,7 +170,7 @@ function show(view) {
   window.scrollTo(0, 0);
 }
 function renderView(v) {
-  ({ dashboard: renderDashboard, add: updateFormVisibility, log: renderLog, query: () => { fillQueryLists(); }, credit: renderCredit, loans: renderLoans, settings: renderSettings }[v] || (() => { }))();
+  ({ dashboard: renderDashboard, add: () => { updateFormVisibility(); renderWizard(); }, log: renderLog, query: () => { fillQueryLists(); }, credit: renderCredit, loans: renderLoans, settings: renderSettings }[v] || (() => { }))();
 }
 
 /* ============================ عرض صف عملية ============================ */
@@ -328,6 +328,7 @@ function resetForm() {
   $('#btn-save').textContent = '💾 حفظ';
   $('#btn-cancel-edit').classList.add('hidden');
   updateFormVisibility();
+  wizReset();
 }
 
 function editTx(id) {
@@ -352,6 +353,8 @@ function editTx(id) {
   $('#btn-cancel-edit').classList.remove('hidden');
   syncItemsTotal();
   updateFormVisibility();
+  Object.assign(wiz, { step: 6, kindPicked: true, typePicked: true, datePicked: true, methodPicked: true, extraOpen: false, returnTo: 0 });
+  renderWizard();
 }
 
 async function onSubmit(e) {
@@ -402,10 +405,7 @@ async function onSubmit(e) {
   const ok = await mutate('saveTx', { tx }, old ? 'تم تعديل العملية ✓' : 'تم حفظ العملية ✓');
   btn.disabled = false;
   if (ok) {
-    const keepKind = kind;
     resetForm();
-    $(`input[name=kind][value=${keepKind}]`).checked = true;
-    updateFormVisibility();
     if (old) show('log');
   }
 }
@@ -733,6 +733,282 @@ function exportCsv() {
   download(`expenses-${today()}.csv`, '\uFEFF' + csv, 'text/csv;charset=utf-8');
 }
 
+/* ============================ معالج الإضافة خطوة بخطوة ============================ */
+const wiz = { step: 1, kindPicked: false, typePicked: false, datePicked: false, methodPicked: false, extraOpen: false, returnTo: 0 };
+const wizKind = () => formKind();
+const wizIsExp = () => wizKind() === 'expense';
+const wizSteps = () => wizIsExp() ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 6];
+const WIZ_TITLES = { 1: 'النوع والتصنيف', 2: 'التاريخ', 3: 'إجمالي المبلغ', 4: 'البيان', 5: 'طريقة الدفع', 6: 'مراجعة وحفظ' };
+const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return ymd(d); };
+const CAT_BTN = { other: ['🧾', 'مصروفات'], lada: ['🚗', 'لادا'], logan: ['🚙', 'لوجان'] };
+const INC_BTN = { salary: ['💼', 'راتب'], gift: ['🎁', 'هدية'], advance: ['🤝', 'سلفة'] };
+const METHOD_BTN = { cash: '💵', debit: '💳', prepaid: '💳', credit: '🏦', instapay: '📲', loan: '🤝' };
+const INC_SUGG = { salary: ['راتب الشهر', 'حافز', 'بدل'], gift: ['هدية', 'عيدية'], advance: ['سلفة'] };
+const ARROW_OUT = '<svg class="wiz-arrow" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>';
+const ARROW_IN = '<svg class="wiz-arrow" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#16a34a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7 7 17"/><path d="M7 8v9h9"/></svg>';
+
+function wizPark() {
+  const store = $('#wiz-store');
+  ['#items-list', '#items-total', '#odo-hint'].forEach(s => { const el = $(s); if (el && el.parentElement !== store) store.appendChild(el); });
+}
+function wizReset() {
+  Object.assign(wiz, { step: 1, kindPicked: false, typePicked: false, datePicked: false, methodPicked: false, extraOpen: false, returnTo: 0 });
+  renderWizard();
+}
+function wizTypeLabel() {
+  if (!wiz.kindPicked || !wiz.typePicked) return '';
+  return wizIsExp() ? (CAT_BTN[$('#f-category').value] || ['', ''])[1] : (INC_BTN[$('#f-incomeType').value] || ['', ''])[1];
+}
+function wizChipValue(s) {
+  switch (s) {
+    case 1: return wiz.kindPicked && wiz.typePicked ? `${wizIsExp() ? 'مصروف' : 'إيراد'} • ${wizTypeLabel()}` : '';
+    case 2: { if (!wiz.datePicked) return ''; const d = $('#f-date').value; return d === today() ? 'اليوم' : d === yesterday() ? 'أمس' : fmtDate(d); }
+    case 3: { const a = Number($('#f-amount').value); return a > 0 ? fmt(a) : ''; }
+    case 4: return $('#f-source').value.trim();
+    case 5: return wiz.methodPicked ? (L.method[$('#f-method').value] || '') : '';
+  }
+  return '';
+}
+function wizSyncInputs() {
+  const b = $('#wiz-body');
+  const a = b.querySelector('#w-amount'); if (a) { $('#f-amount').value = a.value; if (a.value) $('#f-amount').dataset.manual = '1'; }
+  const s = b.querySelector('#w-source'); if (s) $('#f-source').value = s.value;
+  const n = b.querySelector('#w-notes'); if (n) $('#f-notes').value = n.value;
+  const o = b.querySelector('#w-odo'); if (o) $('#f-odometer').value = o.value;
+  const c = b.querySelector('#w-cp'); if (c) $('#f-counterparty').value = c.value;
+}
+function wizGo(step) { wizSyncInputs(); wiz.step = step; renderWizard(); window.scrollTo(0, 0); }
+function wizStepDone(s) { return !!wizChipValue(s); }
+function wizNext() {
+  wizSyncInputs();
+  const steps = wizSteps(), i = steps.indexOf(wiz.step);
+  if (wiz.returnTo === 6 && steps.filter(s => s < 6).every(wizStepDone)) { wiz.returnTo = 0; wiz.step = 6; renderWizard(); return; }
+  wiz.step = steps[Math.min(i + 1, steps.length - 1)];
+  renderWizard();
+}
+function wizBack() {
+  wizSyncInputs();
+  const steps = wizSteps(), i = steps.indexOf(wiz.step);
+  if (i > 0) { wiz.step = steps[i - 1]; renderWizard(); }
+}
+
+function renderWizard() {
+  if (!$('#wiz-body')) return;
+  wizSyncInputs();
+  wizPark();
+  const steps = wizSteps();
+  if (!steps.includes(wiz.step)) wiz.step = 6;
+  const idx = steps.indexOf(wiz.step);
+  $('#wiz-progress').innerHTML = `<div class="wiz-bar"><i style="width:${(idx + 1) / steps.length * 100}%"></i></div>
+    <div class="wiz-step-lbl muted small">الخطوة ${idx + 1} من ${steps.length} — ${WIZ_TITLES[wiz.step]}</div>`;
+  $('#wiz-chips').innerHTML = steps.filter(s => s < 6 && s !== wiz.step && wizChipValue(s)).map(s =>
+    `<button type="button" class="wiz-chip" data-jump="${s}">${esc(wizChipValue(s))}</button>`).join('');
+  $$('#wiz-chips [data-jump]').forEach(b => b.onclick = () => { if (wiz.step === 6 || state.editingId) wiz.returnTo = 6; wizGo(Number(b.dataset.jump)); });
+
+  const body = $('#wiz-body');
+  body.innerHTML = ({ 1: wizStep1, 2: wizStep2, 3: wizStep3, 4: wizStep4, 5: wizStep5, 6: wizStep6 })[wiz.step]();
+  ({ 1: bindWiz1, 2: bindWiz2, 3: bindWiz3, 4: bindWiz4, 5: bindWiz5, 6: bindWiz6 })[wiz.step]();
+  if (wiz.step > 1) {
+    const back = document.createElement('button');
+    back.type = 'button'; back.className = 'btn ghost wiz-back'; back.textContent = '→ رجوع';
+    back.onclick = wizBack;
+    body.appendChild(back);
+  }
+}
+const navHtml = (label, id = 'w-next', cls = 'primary') => `<button type="button" id="${id}" class="btn ${cls} block wiz-next">${label}</button>`;
+
+/* ---- الخطوة 1 ---- */
+function wizStep1() {
+  const k = wizKind();
+  let h = `<div class="wiz-kind">
+    <button type="button" class="wiz-big exp ${wiz.kindPicked && k === 'expense' ? 'sel' : ''}" data-kind="expense">${ARROW_OUT}<span>مصروف</span></button>
+    <button type="button" class="wiz-big inc ${wiz.kindPicked && k === 'income' ? 'sel' : ''}" data-kind="income">${ARROW_IN}<span>إيراد</span></button>
+  </div>`;
+  if (wiz.kindPicked) {
+    const opts = k === 'expense' ? CAT_BTN : INC_BTN;
+    const cur = k === 'expense' ? $('#f-category').value : $('#f-incomeType').value;
+    h += `<div class="wiz-q">${k === 'expense' ? 'نوع المصروف' : 'نوع الإيراد'}</div><div class="wiz-choices three">` +
+      Object.entries(opts).map(([v, [ic, n]]) => `<button type="button" class="wiz-choice ${wiz.typePicked && cur === v ? 'sel' : ''}" data-type="${v}"><span class="ic">${ic}</span><span>${n}</span></button>`).join('') +
+      `</div>`;
+  }
+  return h;
+}
+function bindWiz1() {
+  $$('#wiz-body [data-kind]').forEach(b => b.onclick = () => {
+    const nk = b.dataset.kind;
+    if (wiz.kindPicked && nk !== wizKind()) { wiz.typePicked = false; wiz.methodPicked = false; $('#f-source').value = ''; $('#f-counterparty').value = ''; }
+    $(`input[name=kind][value=${nk}]`).checked = true;
+    wiz.kindPicked = true;
+    renderWizard();
+  });
+  $$('#wiz-body [data-type]').forEach(b => b.onclick = () => {
+    if (wizIsExp()) $('#f-category').value = b.dataset.type; else $('#f-incomeType').value = b.dataset.type;
+    wiz.typePicked = true;
+    wizNext();
+  });
+}
+
+/* ---- الخطوة 2 ---- */
+function wizStep2() {
+  const d = $('#f-date').value || today();
+  const other = wiz.datePicked && d !== today() && d !== yesterday();
+  return `<div class="wiz-q">تاريخ العملية</div>
+    <div class="wiz-choices two">
+      <button type="button" class="wiz-choice ${wiz.datePicked && d === today() ? 'sel' : ''}" data-date="${today()}"><span class="ic">📅</span><span>اليوم</span><small class="muted">${fmtDate(today())}</small></button>
+      <button type="button" class="wiz-choice ${wiz.datePicked && d === yesterday() ? 'sel' : ''}" data-date="${yesterday()}"><span class="ic">🕘</span><span>أمس</span><small class="muted">${fmtDate(yesterday())}</small></button>
+    </div>
+    <div class="wiz-other ${other ? 'sel' : ''}">
+      <label for="w-date">تاريخ آخر</label>
+      <div class="wiz-row"><input id="w-date" type="date" value="${esc(d)}"><button type="button" id="w-date-next" class="btn primary">التالي</button></div>
+    </div>`;
+}
+function bindWiz2() {
+  $$('#wiz-body [data-date]').forEach(b => b.onclick = () => { $('#f-date').value = b.dataset.date; wiz.datePicked = true; wizNext(); });
+  $('#w-date-next').onclick = () => { const v = $('#w-date').value; if (!v) return toast('اختر التاريخ', 'err'); $('#f-date').value = v; wiz.datePicked = true; wizNext(); };
+}
+
+/* ---- الخطوة 3 ---- */
+function wizStep3() {
+  return `<div class="wiz-q">إجمالي المبلغ (ج.م)</div>
+    <input id="w-amount" class="wiz-amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="${esc($('#f-amount').value)}">
+    ${navHtml('التالي')}`;
+}
+function bindWiz3() {
+  const a = $('#w-amount');
+  setTimeout(() => { a.focus(); a.select(); }, 50);
+  const go = () => { const v = Number(a.value); if (!(v > 0)) { toast('أدخل مبلغًا صحيحًا', 'err'); a.focus(); return; } $('#f-amount').value = a.value; $('#f-amount').dataset.manual = '1'; wizNext(); };
+  $('#w-next').onclick = go;
+  a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+}
+
+/* ---- الخطوة 4 ---- */
+function wizStep4() {
+  const src = $('#f-source').value;
+  if (!wizIsExp()) {
+    const inc = $('#f-incomeType').value || 'salary';
+    const sugg = uniq([...(INC_SUGG[inc] || []), ...state.tx.filter(t => t.kind === 'income' && (t.incomeType || 'salary') === inc).map(t => t.source)]).slice(0, 8);
+    let h = `<div class="wiz-q">الجهة / البيان</div><div class="wiz-taps">` +
+      sugg.map(s => `<button type="button" class="wiz-tap ${src === s ? 'sel' : ''}" data-src="${esc(s)}">${esc(s)}</button>`).join('') + `</div>
+      <input id="w-source" list="dl-sources" placeholder="اكتب الجهة / البيان" value="${esc(src)}">`;
+    if (inc === 'advance') h += `<div class="field wiz-mt"><label>الجهة المُسلِّفة</label><input id="w-cp" list="dl-cp" placeholder="اسم الشخص / الجهة" value="${esc($('#f-counterparty').value)}"></div>`;
+    h += `<div class="field wiz-mt"><label>ملاحظات <span class="muted">(اختياري)</span></label><input id="w-notes" placeholder="اختياري" value="${esc($('#f-notes').value)}"></div>`;
+    return h + navHtml('التالي');
+  }
+  const cat = $('#f-category').value, isCar = cat !== 'other';
+  const used = state.tx.filter(t => t.kind === 'expense' && (isCar ? t.category !== 'other' : t.category === 'other')).map(t => t.source);
+  const sugg = uniq([...(isCar ? CAR_SOURCES : OTHER_SOURCES), ...used]).slice(0, 18);
+  const hasExtra = readItems().length || $('#f-notes').value || (isCar && $('#f-odometer').value !== '');
+  if (hasExtra) wiz.extraOpen = true;
+  return `<div class="wiz-q">بيان الصرف</div><div class="wiz-taps">` +
+    sugg.map(s => `<button type="button" class="wiz-tap ${src === s ? 'sel' : ''}" data-src="${esc(s)}">${esc(s)}</button>`).join('') + `</div>
+    <input id="w-source" list="dl-sources" placeholder="مثال: بنزين، صيانة، بقالة..." value="${esc(src)}">
+    <details id="w-extra" class="wiz-extra" ${wiz.extraOpen ? 'open' : ''}>
+      <summary>بنود إضافية <span class="muted">(اختياري)</span></summary>
+      <div class="sub-head wiz-mt"><strong>بنود فرعية</strong><button type="button" id="w-add-item" class="btn small">+ إضافة بند</button></div>
+      <div id="w-items-slot"></div>
+      <div id="w-car-slot"></div>
+      <div class="field wiz-mt"><label>ملاحظات</label><input id="w-notes" placeholder="اختياري" value="${esc($('#f-notes').value)}"></div>
+    </details>
+    <div class="wiz-two-btns">${navHtml('تخطي الاختياري والتالي', 'w-skip', 'ghost')}${navHtml('التالي')}</div>`;
+}
+function wizFuelHtml() {
+  const cat = $('#f-category').value;
+  if (!(wizIsExp() && cat !== 'other')) return '';
+  const ft = $('#f-fuelType').value, fl = $('#f-fullTank').value;
+  const srcNow = $('#w-source') ? $('#w-source').value : $('#f-source').value;
+  let h = `<div class="sub wiz-mt"><div class="sub-head"><strong>🚗 بيانات السيارة <span class="muted">(اختياري)</span></strong></div>
+    <div class="field"><label>قراءة العداد (كم)</label><input id="w-odo" type="number" min="0" step="1" inputmode="numeric" placeholder="مثال: 125400" value="${esc($('#f-odometer').value)}"><small id="w-odo-hint-slot"></small></div>`;
+  if (/بنزين/.test(srcNow)) {
+    h += `<div class="field"><label>نوع البنزين</label><div class="wiz-taps">` + ['80', '92', '95'].map(v => `<button type="button" class="wiz-tap ${ft === v ? 'sel' : ''}" data-fuel="${v}">بنزين ${v}</button>`).join('') + `</div></div>
+      <div class="field"><label>هل تم تفويل السيارة؟</label><div class="wiz-taps">
+        <button type="button" class="wiz-tap ${fl === 'yes' ? 'sel' : ''}" data-full="yes">تفويل كامل</button>
+        <button type="button" class="wiz-tap ${fl === 'no' ? 'sel' : ''}" data-full="no">تفويل جزئي</button></div></div>`;
+  }
+  return h + '</div>';
+}
+function wizRenderCar() {
+  const slot = $('#w-car-slot'); if (!slot) return;
+  wizSyncInputs();
+  const hint = $('#odo-hint');
+  slot.innerHTML = wizFuelHtml();
+  const hs = $('#w-odo-hint-slot'); if (hs) hs.appendChild(hint);
+  $$('#w-car-slot [data-fuel]').forEach(b => b.onclick = () => { $('#f-fuelType').value = $('#f-fuelType').value === b.dataset.fuel ? '' : b.dataset.fuel; wizRenderCar(); });
+  $$('#w-car-slot [data-full]').forEach(b => b.onclick = () => { $('#f-fullTank').value = $('#f-fullTank').value === b.dataset.full ? '' : b.dataset.full; wizRenderCar(); });
+}
+function bindWiz4() {
+  updateFormVisibility();
+  const s = $('#w-source');
+  $$('#wiz-body [data-src]').forEach(b => b.onclick = () => {
+    s.value = b.dataset.src; $('#f-source').value = s.value;
+    $$('#wiz-body [data-src]').forEach(x => x.classList.toggle('sel', x === b));
+    wizRenderCar();
+  });
+  s.oninput = () => { $('#f-source').value = s.value; $$('#wiz-body [data-src]').forEach(x => x.classList.toggle('sel', x.dataset.src === s.value)); wizRenderCar(); };
+  s.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); wizLeave4(); } };
+  if (wizIsExp()) {
+    const slot = $('#w-items-slot'); slot.appendChild($('#items-list')); slot.appendChild($('#items-total'));
+    $('#w-add-item').onclick = () => addItemRow().querySelector('.it-name').focus();
+    $('#w-extra').ontoggle = e => { wiz.extraOpen = e.target.open; };
+    wizRenderCar();
+    $('#w-skip').onclick = wizLeave4;
+  }
+  $('#w-next').onclick = wizLeave4;
+}
+function wizLeave4() {
+  wizSyncInputs();
+  if (!$('#f-source').value.trim()) { toast(wizIsExp() ? 'اختر أو اكتب بيان الصرف' : 'اختر أو اكتب الجهة / البيان', 'err'); $('#w-source').focus(); return; }
+  if (wizIsExp() && readItems().some(i => !i.name)) return toast('أدخل اسم كل بند فرعي', 'err');
+  wizNext();
+}
+
+/* ---- الخطوة 5 ---- */
+function wizStep5() {
+  const m = $('#f-method').value;
+  let h = `<div class="wiz-q">طريقة الدفع</div><div class="wiz-choices three">` +
+    Object.entries(L.method).map(([v, n]) => `<button type="button" class="wiz-choice ${wiz.methodPicked && m === v ? 'sel' : ''}" data-method="${v}"><span class="ic">${METHOD_BTN[v]}</span><span>${n}</span></button>`).join('') + `</div>`;
+  if (wiz.methodPicked && m === 'loan') h += `<div class="field wiz-mt"><label>المُقرض (اقترضت من؟)</label><input id="w-cp" list="dl-cp" placeholder="اسم الشخص / الجهة" value="${esc($('#f-counterparty').value)}"></div>` + navHtml('التالي');
+  return h;
+}
+function bindWiz5() {
+  updateFormVisibility();
+  $$('#wiz-body [data-method]').forEach(b => b.onclick = () => {
+    $('#f-method').value = b.dataset.method; wiz.methodPicked = true;
+    if (b.dataset.method === 'loan') renderWizard(); else wizNext();
+  });
+  const nx = $('#w-next'); if (nx) nx.onclick = () => { wizSyncInputs(); wizNext(); };
+}
+
+/* ---- الخطوة 6 ---- */
+function wizStep6() {
+  const exp = wizIsExp(), cat = $('#f-category').value, isCar = exp && cat !== 'other';
+  const its = exp ? readItems() : [];
+  const fuel = isCar && /بنزين/.test($('#f-source').value);
+  const loan = exp && $('#f-method').value === 'loan', adv = !exp && $('#f-incomeType').value === 'advance';
+  const rows = [
+    [1, 'النوع', `${exp ? 'مصروف' : 'إيراد'} • ${wizTypeLabel()}`],
+    [2, 'التاريخ', fmtDate($('#f-date').value)],
+    [3, 'المبلغ', fmt(Number($('#f-amount').value))],
+    [4, exp ? 'بيان الصرف' : 'الجهة / البيان', $('#f-source').value.trim()],
+  ];
+  if (its.length) rows.push([4, 'بنود فرعية', its.map(i => `${i.name} (${num(i.amount)})`).join('، ')]);
+  if (isCar && $('#f-odometer').value !== '') rows.push([4, 'العداد', num($('#f-odometer').value) + ' كم']);
+  if (fuel && $('#f-fuelType').value) rows.push([4, 'نوع البنزين', 'بنزين ' + $('#f-fuelType').value]);
+  if (fuel && $('#f-fullTank').value) rows.push([4, 'التفويل', L.fullTank[$('#f-fullTank').value]]);
+  if (adv && $('#f-counterparty').value) rows.push([4, 'الجهة المُسلِّفة', $('#f-counterparty').value]);
+  if ($('#f-notes').value.trim()) rows.push([4, 'ملاحظات', $('#f-notes').value.trim()]);
+  if (exp) rows.push([5, 'طريقة الدفع', L.method[$('#f-method').value] || '']);
+  if (loan && $('#f-counterparty').value) rows.push([5, 'المُقرض', $('#f-counterparty').value]);
+  return `<div class="wiz-q">${state.editingId ? 'راجع التعديل قبل الحفظ' : 'راجع العملية قبل الحفظ'}</div>
+    <div class="wiz-summary ${exp ? 'exp' : 'inc'}">` + rows.map(([s, l, v]) =>
+      `<button type="button" class="wiz-srow" data-jump="${s}"><span class="muted">${esc(l)}</span><strong>${esc(v || '—')}</strong><span class="wiz-edit">✎</span></button>`).join('') +
+    `</div>
+    <button type="button" id="w-save" class="btn ${exp ? 'danger' : 'success'} block wiz-next">${state.editingId ? '💾 حفظ التعديل' : '💾 حفظ'}</button>`;
+}
+function bindWiz6() {
+  $$('#wiz-body [data-jump]').forEach(b => b.onclick = () => { wiz.returnTo = 6; wiz.step = Number(b.dataset.jump); renderWizard(); });
+  $('#w-save').onclick = () => $('#tx-form').requestSubmit();
+}
+
 /* ============================ التشغيل ============================ */
 async function init() {
   $('#login-form').onsubmit = onLogin;
@@ -745,7 +1021,7 @@ async function init() {
   ['#f-category', '#f-method', '#f-incomeType'].forEach(s => $(s).onchange = updateFormVisibility);
   $('#f-source').oninput = updateFormVisibility;
   $('#f-amount').oninput = e => { if (e.target.value) e.target.dataset.manual = '1'; else delete e.target.dataset.manual; };
-  $('#btn-add-item').onclick = () => addItemRow().querySelector('.it-name').focus();
+  $('#tx-form').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'date') e.preventDefault(); });
   $('#btn-cancel-edit').onclick = () => { resetForm(); show('log'); };
 
   // السجل
