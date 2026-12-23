@@ -176,3 +176,30 @@ td.nowrap{white-space:nowrap}
 .wiz-srow strong{text-align:left;word-break:break-word}
 .wiz-edit{color:var(--muted);font-size:.85rem}
 @media (max-width:420px){.wiz-big{min-height:112px;font-size:1.1rem}.wiz-choice{min-height:80px;font-size:.92rem}}
+
+/* ===== v3: أزرار، إلغاء دائري، تاريخ، حذف، تصدير ===== */
+.wiz-cancel-wrap{display:flex;justify-content:center;margin:.9rem 0 .2rem}
+.wiz-cancel{width:42px;height:42px;border-radius:50%;border:2px solid #f1aeb2;background:#fff;color:#dc2626;font-size:1.15rem;font-weight:700;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
+.wiz-cancel:active{transform:scale(.94);background:var(--red-2)}
+.wiz-choices.tiles{grid-template-columns:repeat(2,1fr)}
+@media (min-width:520px){.wiz-choices.tiles{grid-template-columns:repeat(3,1fr)}}
+.wiz-choice.tile{min-height:78px}
+.wiz-nav{display:grid;grid-template-columns:1fr 2fr;gap:.6rem;margin-top:1rem}
+.wiz-nav .btn{padding:.75rem .6rem;font-size:1rem}
+.wiz-nav .wiz-prev{border:1px solid var(--line);color:var(--text);background:#f6f7fb}
+.wiz-date-row{display:flex;gap:.5rem;align-items:stretch}
+.wiz-date-row input{flex:1}
+.wiz-today{flex:0 0 auto;background:var(--primary-2);color:var(--primary);border-color:var(--primary-2)}
+.wiz-split-btn{display:block;width:100%;font:inherit;font-weight:700;text-align:center;padding:.8rem;border:1px dashed #cdd8f3;border-radius:12px;background:#f8faff;color:var(--primary);cursor:pointer;margin:.4rem 0}
+.wiz-split{border:1px dashed #cdd8f3;border-radius:12px;padding:.7rem .8rem;margin:.4rem 0;background:#f8faff}
+.wiz-liters-row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.wiz-liters-row input{flex:1 1 140px}
+.wiz-full{flex:0 0 auto;margin:0;font-weight:600;white-space:nowrap;padding:.45rem .7rem;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
+.wiz-full input{width:18px;height:18px}
+.wiz-amount.small-amount{font-size:1.6rem;padding:.55rem;margin-bottom:.2rem}
+.wiz-lender input{border-color:#f0b35a;background:#fffaf2}
+.wiz-lender label{color:#a15c00}
+.wiz-cancel-save{margin-top:.6rem;color:var(--muted)}
+.btn-del{color:var(--red);border-color:#f1c3c6;background:#fff7f7;padding:.2rem .55rem;font-size:.82rem}
+.log-head-actions{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+#wiz-progress:empty,#wiz-chips:empty{display:none}

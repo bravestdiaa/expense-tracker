@@ -62,8 +62,8 @@
     <!-- إضافة / تعديل (معالج خطوة بخطوة) -->
     <section id="view-add" class="view">
       <form id="tx-form" class="card wiz" novalidate>
-        <div class="card-head">
-          <h2 id="form-title">إضافة عملية</h2>
+        <div class="card-head hidden" id="add-head">
+          <h2 id="form-title">تعديل عملية</h2>
           <button type="button" id="btn-cancel-edit" class="btn ghost hidden">إلغاء التعديل</button>
         </div>
         <div id="wiz-progress" class="wiz-progress"></div>
@@ -81,7 +81,8 @@
           <select id="f-method"><option value="cash">كاش</option><option value="debit">فيزا Debit</option><option value="prepaid">فيزا Prepaid</option><option value="credit">كريديت</option><option value="instapay">انستاباي صادر</option><option value="loan">اقتراض</option></select>
           <input id="f-counterparty">
           <input id="f-odometer" type="number">
-          <select id="f-fuelType"><option value=""></option><option value="80">80</option><option value="92">92</option><option value="95">95</option></select>
+          <select id="f-fuelType"><option value=""></option><option value="80">80</option><option value="92">92</option><option value="95">95</option><option value="سولار">سولار</option></select>
+          <input id="f-liters" type="number">
           <select id="f-fullTank"><option value=""></option><option value="yes">كامل</option><option value="no">جزئي</option></select>
           <input id="f-amount" type="number">
           <input id="f-notes">
@@ -98,7 +99,7 @@
     <!-- السجل -->
     <section id="view-log" class="view hidden">
       <div class="card">
-        <div class="card-head"><h2>سجل العمليات</h2><span id="log-total" class="pill"></span></div>
+        <div class="card-head"><h2>سجل العمليات</h2><div class="log-head-actions"><span id="log-total" class="pill"></span><button type="button" id="btn-xlsx" class="btn small success">⬇️ تصدير Excel (.xlsx)</button></div></div>
         <div class="filters">
           <input id="l-search" placeholder="🔍 بحث في المصدر/البنود/الملاحظات">
           <select id="l-kind"><option value="">كل العمليات</option><option value="expense">مصروفات</option><option value="income">إيرادات</option></select>
