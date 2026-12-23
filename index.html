@@ -38,7 +38,7 @@
   <header class="topbar">
     <div class="brand">💰 مصروفاتي</div>
     <div class="top-actions">
-      <span id="sync" class="sync"></span>
+      <button type="button" id="sync" class="sync" title="اضغط للمزامنة الآن"></button>
       <button type="button" class="btn-install-top install-btn hidden" title="ثبّت التطبيق"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="install-label"> ثبّت التطبيق</span></button>
       <button id="btn-refresh" class="btn-icon" title="تحديث">⟳</button>
     </div>
@@ -99,7 +99,7 @@
     <!-- السجل -->
     <section id="view-log" class="view hidden">
       <div class="card">
-        <div class="card-head"><h2>سجل العمليات</h2><div class="log-head-actions"><span id="log-total" class="pill"></span><button type="button" id="btn-xlsx" class="btn small success">⬇️ تصدير Excel (.xlsx)</button></div></div>
+        <div class="card-head"><h2>سجل العمليات</h2><div class="log-head-actions"><span id="log-total" class="pill"></span><button type="button" id="btn-trash-log" class="btn small" title="سلة المحذوفات">🗑 سلة المحذوفات <span class="trash-count hidden"></span></button><button type="button" id="btn-xlsx" class="btn small success">⬇️ تصدير Excel (.xlsx)</button></div></div>
         <div class="filters">
           <input id="l-search" placeholder="🔍 بحث في المصدر/البنود/الملاحظات">
           <select id="l-kind"><option value="">كل العمليات</option><option value="expense">مصروفات</option><option value="income">إيرادات</option></select>
@@ -153,6 +153,34 @@
 </div>
 
 <div id="toast" class="toast"></div>
+
+<!-- ============ سلة المحذوفات ============ -->
+<div id="trash-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="trash-title">
+  <div class="modal-card">
+    <div class="card-head"><h2 id="trash-title">🗑 سلة المحذوفات</h2><button type="button" id="trash-close" class="btn ghost small">إغلاق ✕</button></div>
+    <p id="trash-summary" class="muted small"></p>
+    <div id="trash-list"></div>
+  </div>
+</div>
+
+<!-- ============ سداد سلفة / قرض ============ -->
+<div id="loan-pay-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lp-title">
+  <form id="loan-pay-form" class="modal-card" novalidate>
+    <h2 id="lp-title">سداد</h2>
+    <p id="lp-info" class="muted"></p>
+    <div class="field"><label for="lp-amount">مبلغ السداد (ج.م)</label>
+      <input id="lp-amount" type="number" inputmode="decimal" min="0" step="0.01" required></div>
+    <div class="grid2">
+      <div class="field"><label for="lp-date">تاريخ السداد</label><input id="lp-date" type="date"></div>
+      <div class="field"><label for="lp-note">ملاحظة (اختياري)</label><input id="lp-note" type="text"></div>
+    </div>
+    <p id="lp-err" class="err-text"></p>
+    <div class="modal-actions">
+      <button type="button" id="lp-cancel" class="btn ghost">إلغاء</button>
+      <button type="submit" id="lp-save" class="btn success">✓ تسجيل السداد</button>
+    </div>
+  </form>
+</div>
 
 <script src="config.js"></script>
 <script src="app.js"></script>

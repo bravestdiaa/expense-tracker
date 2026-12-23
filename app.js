@@ -5,12 +5,12 @@
    ===================================================================== */
 
 const CFG = window.APP_CONFIG || {};
-const K = { api: 'et_api_url', pw: 'et_pw', local: 'et_local_db' };
+const K = { api: 'et_api_url', pw: 'et_pw', local: 'et_local_db', token: 'et_token', cache: 'et_cache', queue: 'et_sync_queue', rejected: 'et_sync_rejected' };
 const DEFAULT_SETTINGS = { statementDay: 25, dueDay: 15 };
 
 let logFiltered = [];
 const state = {
-  tx: [], payments: [], settings: { ...DEFAULT_SETTINGS },
+  tx: [], allTx: [], payments: [], loanPayments: [], settings: { ...DEFAULT_SETTINGS },
   editingId: null, view: 'add'
 };
 
@@ -51,93 +51,354 @@ const normTx = t => ({
   amount: Number(t.amount) || 0,
   odometer: (t.odometer === '' || t.odometer == null) ? '' : Number(t.odometer),
   items: parseItems(t.items).map(i => ({ name: String(i.name || ''), amount: Number(i.amount) || 0 })),
-  date: String(t.date || '').slice(0, 10)
+  date: String(t.date || '').slice(0, 10),
+  deletedAt: t.deletedAt == null ? '' : String(t.deletedAt)
 });
 const sortTx = arr => arr.slice().sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
 let toastTimer;
-function toast(msg, type = '') {
+function toast(msg, type = '', action = null) {
   const el = $('#toast');
-  el.textContent = msg; el.className = 'toast show ' + type;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.className = 'toast', 3000);
+  el.textContent = '';
+  const span = document.createElement('span'); span.textContent = msg; el.appendChild(span);
+  if (action) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-action'; b.textContent = action.label;
+    b.onclick = () => { el.className = 'toast'; action.run(); };
+    el.appendChild(b);
+  }
+  el.className = 'toast show ' + type;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.className = 'toast', action ? 6000 : 3000);
 }
-function setSync(t) { $('#sync').textContent = t; }
-
-/* ============================ طبقة البيانات ============================ */
+/* ============================ طبقة البيانات (v5: Local-First + طابور مزامنة) ============================ */
+/*
+  - البيانات تُحفظ أولًا على الجهاز (localStorage) فيظهر التطبيق فورًا حتى بدون نت.
+  - كل تعديل (إضافة/تعديل/حذف/استعادة/سداد كريديت/سداد سلفة/إعدادات) يحدّث الحالة محليًا فورًا
+    ويُضاف كعملية في syncQueue ثم syncFlush() ترسل الطابور في الخلفية عبر syncBatch.
+  - عند رجوع النت (online) أو الضغط على مؤشر المزامنة تتم إعادة المحاولة.
+  - الوضع المحلي (بدون رابط API) يعمل بنفس المنطق على et_local_db بدون طابور.
+*/
+const CACHE_V = 5;
+const isRemote = () => !!apiUrl();
 function apiUrl() { return (localStorage.getItem(K.api) || CFG.API_URL || '').trim(); }
 function getPw() { return sessionStorage.getItem(K.pw) || localStorage.getItem(K.pw) || ''; }
-
-async function api(action, payload = {}) {
-  const url = apiUrl();
-  if (!url) return localApi(action, payload);
-  let res;
-  try {
-    // text/plain لتجنب طلب CORS preflight مع Apps Script
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(Object.assign({ action, password: getPw() }, payload))
-    });
-  } catch (e) { throw new Error('تعذر الاتصال بجوجل شيت. تحقق من الإنترنت ورابط الـ API'); }
-  const data = await res.json().catch(() => ({ ok: false, error: 'استجابة غير صالحة من الخادم (تأكد من نشر السكربت بصلاحية Anyone)' }));
-  if (!data.ok) {
-    const err = new Error(data.error === 'auth' ? 'كلمة المرور غير صحيحة' : (data.error || 'خطأ غير معروف'));
-    err.auth = data.error === 'auth';
-    throw err;
-  }
-  return data;
+const getToken = () => sessionStorage.getItem(K.token) || localStorage.getItem(K.token) || '';
+function setToken(tok, remember) {
+  sessionStorage.removeItem(K.token); localStorage.removeItem(K.token);
+  if (tok) (remember ? localStorage : sessionStorage).setItem(K.token, tok);
 }
+const remembered = () => !!localStorage.getItem(K.token) || !!localStorage.getItem(K.pw);
+
+let syncQueue = [];
+let rejectedOps = [];
+let syncing = false, syncAgain = false, syncTimer = null, retryTimer = null, retryDelay = 15000;
+let authNeeded = false, legacyServer = false, lastSyncAt = '', syncError = '';
+
+function readJson(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch { return fallback; } }
+function writeJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { console.warn('storage', e); } }
 
 function localDb() {
   let db = {};
   try { db = JSON.parse(localStorage.getItem(K.local)) || {}; } catch { }
-  return Object.assign({ tx: [], payments: [], settings: { ...DEFAULT_SETTINGS } }, db);
+  return Object.assign({ tx: [], payments: [], loanPayments: [], settings: { ...DEFAULT_SETTINGS } }, db);
 }
+
+const nowIso = () => new Date().toISOString();
+const qid = () => 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------- تطبيق العمليات على نسخة بيانات ---------- */
+function applyOpToDb(db, op) {
+  db.loanPayments = db.loanPayments || [];
+  db.payments = db.payments || [];
+  const find = id => db.tx.find(t => String(t.id) === String(id));
+  const recompute = txId => {
+    const t = find(txId); if (!t) return;
+    const pays = db.loanPayments.filter(p => String(p.txId) === String(txId));
+    if (!pays.length) return;
+    const paid = sum(pays, p => p.amount);
+    if (paid >= (Number(t.amount) || 0) - 0.009) t.loanSettled = pays.map(p => String(p.date)).sort().pop() || today();
+    else t.loanSettled = '';
+  };
+  switch (op.type) {
+    case 'saveTx': {
+      const tx = { ...op.tx, items: Array.isArray(op.tx.items) ? op.tx.items : parseItems(op.tx.items) };
+      const i = db.tx.findIndex(t => t.id === tx.id);
+      if (i >= 0) { if (tx.deletedAt === undefined) tx.deletedAt = db.tx[i].deletedAt || ''; db.tx[i] = tx; } else db.tx.push(tx);
+      break;
+    }
+    case 'bulkSave': (op.tx || []).forEach(tx => applyOpToDb(db, { type: 'saveTx', tx })); break;
+    case 'deleteTx': { const t = find(op.id); if (t) { t.deletedAt = op.deletedAt || nowIso(); t.updatedAt = t.deletedAt; } break; }
+    case 'restoreTx': { const t = find(op.id); if (t) { t.deletedAt = ''; t.updatedAt = op.updatedAt || nowIso(); } break; }
+    case 'purgeTx': db.tx = db.tx.filter(t => String(t.id) !== String(op.id)); db.loanPayments = db.loanPayments.filter(p => String(p.txId) !== String(op.id)); break;
+    case 'payCredit': {
+      db.tx.forEach(t => { if ((op.ids || []).includes(t.id)) { t.creditSettled = op.payment.date; t.updatedAt = op.updatedAt || nowIso(); } });
+      if (!db.payments.some(p => p.id === op.payment.id)) db.payments.push({ ...op.payment, ids: (op.ids || []).join(',') });
+      break;
+    }
+    case 'settleLoan': {
+      db.tx.forEach(t => { if (String(t.id) === String(op.id)) { t.loanSettled = op.date || ''; t.updatedAt = op.updatedAt || nowIso(); } });
+      if (!op.date) db.loanPayments = db.loanPayments.filter(p => String(p.txId) !== String(op.id));
+      break;
+    }
+    case 'addLoanPayment': {
+      const p = op.payment;
+      if (!db.loanPayments.some(x => x.id === p.id)) db.loanPayments.push({ ...p, amount: Number(p.amount) || 0 });
+      recompute(p.txId);
+      const t = find(p.txId); if (t) t.updatedAt = p.createdAt || nowIso();
+      break;
+    }
+    case 'deleteLoanPayment': {
+      const p = db.loanPayments.find(x => x.id === op.id); if (!p) break;
+      db.loanPayments = db.loanPayments.filter(x => x.id !== op.id);
+      const t = find(p.txId);
+      if (t) {
+        const paid = sum(db.loanPayments.filter(x => String(x.txId) === String(p.txId)), x => x.amount);
+        if (paid < (Number(t.amount) || 0) - 0.009) t.loanSettled = '';
+        t.updatedAt = nowIso();
+      }
+      break;
+    }
+    case 'saveSettings': db.settings = { ...op.settings }; break;
+  }
+  return db;
+}
+
+/* ---------- الحالة المحلية ---------- */
+function persistLocal() {
+  if (isRemote()) writeJson(K.cache, { v: CACHE_V, tx: state.allTx, payments: state.payments, loanPayments: state.loanPayments, settings: state.settings, savedAt: nowIso() });
+  else localStorage.setItem(K.local, JSON.stringify({ tx: state.allTx, payments: state.payments, loanPayments: state.loanPayments, settings: state.settings }));
+}
+function refreshLive() { state.tx = state.allTx.filter(t => !t.deletedAt); }
+function setData(d) {
+  state.allTx = (d.tx || []).map(normTx);
+  state.payments = (d.payments || []).map(p => ({ ...p, amount: Number(p.amount) || 0, count: Number(p.count) || 0 }));
+  state.loanPayments = (d.loanPayments || []).map(p => ({ ...p, amount: Number(p.amount) || 0, date: String(p.date || '').slice(0, 10) }));
+  state.settings = Object.assign({ ...DEFAULT_SETTINGS }, d.settings || {});
+  refreshLive();
+}
+function loadQueue() {
+  const q = readJson(K.queue, []); syncQueue = Array.isArray(q) ? q.filter(o => o && o.type) : [];
+  const r = readJson(K.rejected, []); rejectedOps = Array.isArray(r) ? r : [];
+}
+function saveQueue() { writeJson(K.queue, syncQueue); writeJson(K.rejected, rejectedOps); }
+function dbFromState() {
+  return { tx: state.allTx.map(t => ({ ...t })), payments: state.payments.map(p => ({ ...p })), loanPayments: state.loanPayments.map(p => ({ ...p })), settings: { ...state.settings } };
+}
+
+/** يحمّل النسخة المحفوظة على الجهاز. يرجع true لو فيه بيانات محفوظة. */
+function loadCached() {
+  if (!isRemote()) { setData(localDb()); return localDb().tx.length > 0; }
+  const c = readJson(K.cache, null);
+  if (c && Array.isArray(c.tx)) {
+    setData(c);
+    const db = dbFromState(); syncQueue.forEach(op => applyOpToDb(db, op)); setData(db);
+    lastSyncAt = c.savedAt || '';
+    return true;
+  }
+  setData({});
+  return false;
+}
+
+/* ---------- الاتصال بالخادم ---------- */
+async function rawPost(body) {
+  let res;
+  try {
+    // text/plain لتجنب طلب CORS preflight مع Apps Script
+    res = await fetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  } catch (e) { const err = new Error('تعذر الاتصال بجوجل شيت. تحقق من الإنترنت ورابط الـ API'); err.network = true; throw err; }
+  return await res.json().catch(() => ({ ok: false, error: 'استجابة غير صالحة من الخادم (تأكد من نشر السكربت بصلاحية Anyone)' }));
+}
+function authError(data) {
+  const msg = data.error === 'auth' ? 'كلمة المرور غير صحيحة' : data.error === 'bad_token' ? 'انتهت الجلسة، سجّل الدخول مرة أخرى'
+    : data.error === 'locked' ? (data.message || 'محاولات خاطئة كثيرة، حاول لاحقًا') : (data.error || 'خطأ غير معروف');
+  const err = new Error(msg);
+  err.auth = data.error === 'auth' || data.error === 'bad_token';
+  err.locked = data.error === 'locked' || !!data.locked;
+  err.badToken = data.error === 'bad_token';
+  return err;
+}
+/** طلب مصادَق: يرسل الرمز (token) إن وُجد، وإلا كلمة السر المحفوظة (توافق مع خادم قديم) */
+async function api(action, payload = {}) {
+  if (!isRemote()) return localApi(action, payload);
+  const cred = getToken() ? { token: getToken() } : { password: getPw() };
+  const data = await rawPost(Object.assign({ action }, cred, payload));
+  if (!data.ok) throw authError(data);
+  return data;
+}
+/** دخول بكلمة السر ← رمز جلسة. لو الخادم قديم يرجع '' بعد التحقق بـ ping */
+async function serverLogin(pw) {
+  const data = await rawPost({ action: 'login', password: pw });
+  if (data.ok && data.token) return data.token;
+  if (data.error === 'unknown_action') {
+    const ping = await rawPost({ action: 'ping', password: pw });
+    if (ping.ok) return '';
+    throw authError(ping);
+  }
+  throw authError(data);
+}
+
 async function localApi(action, p) {
   const db = localDb();
-  const save = () => localStorage.setItem(K.local, JSON.stringify(db));
-  const upsert = tx => { const i = db.tx.findIndex(t => t.id === tx.id); if (i >= 0) db.tx[i] = tx; else db.tx.push(tx); };
-  switch (action) {
-    case 'ping': return { ok: true };
-    case 'getAll': return { ok: true, ...db };
-    case 'saveTx': upsert(p.tx); save(); return { ok: true };
-    case 'bulkSave': (p.tx || []).forEach(upsert); save(); return { ok: true };
-    case 'deleteTx': db.tx = db.tx.filter(t => t.id !== p.id); save(); return { ok: true };
-    case 'payCredit':
-      db.tx.forEach(t => { if (p.ids.includes(t.id)) t.creditSettled = p.payment.date; });
-      db.payments.push({ ...p.payment, ids: p.ids.join(',') }); save(); return { ok: true };
-    case 'settleLoan':
-      db.tx.forEach(t => { if (t.id === p.id) t.loanSettled = p.date || ''; }); save(); return { ok: true };
-    case 'saveSettings': db.settings = p.settings; save(); return { ok: true };
-    default: return { ok: false, error: 'unknown_action' };
+  if (action === 'ping') return { ok: true };
+  if (action === 'getAll') return { ok: true, ...db };
+  return { ok: true };
+}
+
+/* ---------- مؤشر المزامنة ---------- */
+function setSync(t) { const el = $('#sync'); if (el) el.textContent = t; }
+function updateSyncPill() {
+  const el = $('#sync'); if (!el) return;
+  let txt, cls = '';
+  const n = syncQueue.length;
+  if (!isRemote()) txt = '💾 وضع محلي';
+  else if (authNeeded) { txt = '🔑 سجّل الدخول للمزامنة'; cls = 'warn'; }
+  else if (syncing) txt = '⏳ جاري المزامنة…';
+  else if (n) { txt = (navigator.onLine === false ? '📴 ' : '📤 ') + 'محفوظ محليًا (' + n + ' بانتظار النت)'; cls = 'pending'; }
+  else if (rejectedOps.length) { txt = '⚠️ ' + rejectedOps.length + ' عملية لم تُحفظ على الشيت'; cls = 'warn'; }
+  else if (navigator.onLine === false) txt = '📴 غير متصل';
+  else if (syncError) { txt = '⚠️ تعذرت المزامنة — اضغط للمحاولة'; cls = 'warn'; }
+  else txt = '✅ متزامن';
+  el.textContent = txt;
+  el.className = 'sync ' + cls;
+  el.title = lastSyncAt ? 'آخر مزامنة: ' + new Date(lastSyncAt).toLocaleString('ar-EG-u-nu-latn') : 'اضغط للمزامنة الآن';
+}
+
+/* ---------- المزامنة ---------- */
+function scheduleSync(delay = 250) {
+  if (!isRemote()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncFlush(), delay);
+}
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { retryDelay = Math.min(retryDelay * 2, 5 * 60000); syncFlush(); }, retryDelay);
+}
+
+async function pullAll() {
+  const d = await api('getAll', { includeDeleted: true });
+  mergeServer(d);
+}
+
+function mergeServer(d) {
+  const db = { tx: d.tx || [], payments: d.payments || [], loanPayments: d.loanPayments || [], settings: d.settings || {} };
+  // العمليات التي لم تُرسل بعد تُطبَّق فوق نسخة الخادم حتى لا تختفي من الشاشة
+  syncQueue.forEach(op => applyOpToDb(db, op));
+  setData(db);
+  lastSyncAt = nowIso();
+  persistLocal();
+}
+
+async function syncFlush() {
+  if (!isRemote()) { updateSyncPill(); return; }
+  if (syncing) { syncAgain = true; return; }
+  if (authNeeded) { updateSyncPill(); return; }
+  if (!getToken() && !getPw()) { authNeeded = true; updateSyncPill(); return; }
+  syncing = true; updateSyncPill();
+  try {
+    // توافق: كلمة سر قديمة محفوظة بدون رمز ← نحوّلها لرمز جلسة ونمسح كلمة السر من الجهاز
+    if (!getToken() && getPw() && !legacyServer) {
+      try { const tok = await serverLogin(getPw()); if (tok) { setToken(tok, remembered()); logoutPw(); } else legacyServer = true; }
+      catch (e) { if (e.auth || e.locked || e.network) throw e; legacyServer = true; }
+    }
+    let pushed = false;
+    if (syncQueue.length && !legacyServer) {
+      const sent = syncQueue.slice(0, 200);
+      let res = null;
+      try { res = await api('syncBatch', { ops: sent }); }
+      catch (e) { if (/unknown_action/.test(e.message)) legacyServer = true; else throw e; }
+      if (res) {
+        const bad = new Map();
+        (res.rejected || []).forEach(r => bad.set(r.qid, r.reason || 'rejected'));
+        const sentIds = new Set(sent.map(o => o.qid));
+        const rejectedNow = sent.filter(o => bad.has(o.qid)).map(o => ({ ...o, rejectedReason: bad.get(o.qid) }));
+        if (rejectedNow.length) {
+          rejectedOps = rejectedOps.concat(rejectedNow);
+          toast('⚠️ ' + rejectedNow.length + ' عملية لم يقبلها الشيت — محفوظة في الإعدادات', 'err');
+        }
+        if ((res.conflicts || []).length) toast('تم تحديث ' + res.conflicts.length + ' عملية بنسخة أحدث من الشيت');
+        syncQueue = syncQueue.filter(o => !sentIds.has(o.qid));
+        saveQueue();
+        mergeServer(res);
+        pushed = true;
+      }
+    }
+    if (legacyServer && syncQueue.length) {
+      while (syncQueue.length) {
+        await sendLegacy(syncQueue[0]);
+        syncQueue.shift(); saveQueue();
+      }
+    }
+    if (!pushed) await pullAll();
+    syncError = ''; retryDelay = 15000;
+    renderTrashBadges();
+    renderView(state.view);
+  } catch (e) {
+    if (e.auth || e.locked) {
+      authNeeded = true;
+      if (!syncQueue.length && !$('#app').classList.contains('hidden')) { logout(); showLogin(e.badToken ? 'انتهت الجلسة، أدخل كلمة المرور مرة أخرى' : e.message); }
+      else toast('المزامنة متوقفة: ' + e.message + ' — تعديلاتك محفوظة على الجهاز', 'err');
+    } else {
+      syncError = e.message || String(e);
+      console.warn('sync', e);
+      scheduleRetry();
+    }
+  } finally {
+    syncing = false; updateSyncPill();
+    if (syncAgain) { syncAgain = false; scheduleSync(100); }
+    else if (syncQueue.length && !syncError && !authNeeded) scheduleSync(300);
   }
 }
 
+async function sendLegacy(op) {
+  switch (op.type) {
+    case 'saveTx': return api('saveTx', { tx: op.tx });
+    case 'bulkSave': return api('bulkSave', { tx: op.tx });
+    case 'deleteTx': return api('deleteTx', { id: op.id });
+    case 'purgeTx': return api('deleteTx', { id: op.id });
+    case 'payCredit': return api('payCredit', { ids: op.ids, payment: op.payment });
+    case 'settleLoan': return api('settleLoan', { id: op.id, date: op.date });
+    case 'saveSettings': return api('saveSettings', { settings: op.settings });
+    case 'addLoanPayment': { const t = state.allTx.find(x => x.id === op.payment.txId); return t && t.loanSettled ? api('settleLoan', { id: t.id, date: t.loanSettled }) : null; }
+    default: return null;
+  }
+}
+function logoutPw() { sessionStorage.removeItem(K.pw); localStorage.removeItem(K.pw); }
+
+/** تحميل: يعرض المحفوظ فورًا ثم يزامن في الخلفية */
 async function load() {
-  setSync('⏳ جارٍ التحميل…');
-  const d = await api('getAll');
-  state.tx = (d.tx || []).map(normTx);
-  state.payments = (d.payments || []).map(p => ({ ...p, amount: Number(p.amount) || 0, count: Number(p.count) || 0 }));
-  state.settings = Object.assign({ ...DEFAULT_SETTINGS }, d.settings || {});
-  setSync(apiUrl() ? '🟢 متصل بجوجل شيت' : '💾 وضع محلي');
+  loadQueue();
+  loadCached();
+  renderTrashBadges();
   renderView(state.view);
+  updateSyncPill();
+  if (isRemote()) await syncFlush();
 }
 
+/** تنفيذ تعديل: محليًا فورًا + إضافة للطابور + مزامنة في الخلفية */
+async function runOp(op, okMsg, toastAction) {
+  op.qid = qid();
+  const db = dbFromState();
+  applyOpToDb(db, op);
+  setData(db);
+  persistLocal();
+  if (isRemote()) { syncQueue.push(op); saveQueue(); }
+  renderTrashBadges();
+  renderView(state.view);
+  if (okMsg) toast(okMsg, 'ok', toastAction);
+  updateSyncPill();
+  if (isRemote()) scheduleSync();
+  return true;
+}
 async function mutate(action, payload, okMsg) {
-  setSync('⏳ جارٍ الحفظ…');
-  try {
-    await api(action, payload);
-    await load();
-    if (okMsg) toast(okMsg, 'ok');
-    return true;
-  } catch (e) { handleErr(e); return false; }
+  const op = Object.assign({ type: action }, payload);
+  if (!op.updatedAt) op.updatedAt = (op.tx && op.tx.updatedAt) || (op.payment && op.payment.createdAt) || nowIso();
+  return runOp(op, okMsg);
 }
 
 function handleErr(e) {
   console.error(e);
-  setSync('🔴 خطأ');
   if (e.auth) { logout(); showLogin(e.message); }
   else toast(e.message || String(e), 'err');
+  updateSyncPill();
 }
 
 /* ============================ الدخول ============================ */
@@ -146,19 +407,25 @@ function showLogin(msg = '') {
   $('#login-err').textContent = msg; $('#login-pw').value = ''; $('#login-pw').focus();
 }
 function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); }
-function logout() { sessionStorage.removeItem(K.pw); localStorage.removeItem(K.pw); }
+function logout() { logoutPw(); sessionStorage.removeItem(K.token); localStorage.removeItem(K.token); }
 
 async function onLogin(e) {
   e.preventDefault();
   const pw = $('#login-pw').value;
-  const btn = e.target.querySelector('button'); btn.disabled = true;
-  logout();
-  (($('#login-remember').checked) ? localStorage : sessionStorage).setItem(K.pw, pw);
+  const remember = $('#login-remember').checked;
+  const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
   try {
-    await api('ping');
-    showApp(); await load();
+    const tok = await serverLogin(pw);
+    const hadPending = syncQueue.length > 0;
+    logout();
+    if (tok) setToken(tok, remember);
+    else (remember ? localStorage : sessionStorage).setItem(K.pw, pw); // خادم قديم
+    authNeeded = false; legacyServer = false;
+    showApp();
+    if (hadPending) toast('جاري رفع التعديلات المحفوظة على الجهاز…');
+    await load();
   } catch (err) {
-    logout(); $('#login-err').textContent = err.message;
+    $('#login-err').textContent = err.network ? 'لا يوجد اتصال بالإنترنت. اتصل بالإنترنت لتسجيل الدخول أول مرة.' : err.message;
   } finally { btn.disabled = false; }
 }
 
@@ -191,7 +458,8 @@ function txDetails(t) {
 function txBadges(t) {
   let b = '';
   if (isCredit(t)) b += t.creditSettled ? ' <span class="pill green">كريديت مسدد</span>' : ' <span class="pill orange">كريديت مستحق</span>';
-  if (isLoan(t)) b += t.loanSettled ? ' <span class="pill green">قرض مسدد</span>' : ' <span class="pill red">قرض مفتوح</span>';
+  if (isLoan(t)) b += loanIsSettled(t) ? ' <span class="pill green">قرض مسدد</span>'
+    : loanPaid(t) > 0 ? ` <span class="pill orange">مسدد جزئيًا • متبقي ${num(loanRemaining(t))}</span>` : ' <span class="pill red">قرض مفتوح</span>';
   return b;
 }
 function txTable(list, { actions = true, amountFn = t => t.amount } = {}) {
@@ -213,20 +481,23 @@ function bindRowActions(root) {
 }
 async function deleteTx(id) {
   const t = state.tx.find(x => x.id === id); if (!t) return;
-  if (!confirm(`هل تريد حذف هذه العملية نهائيًا؟\n\n${fmtDate(t.date)} — ${t.source} — ${fmt(t.amount)}`)) return;
-  await mutate('deleteTx', { id }, 'تم الحذف');
+  if (!confirm(`هل تريد حذف هذه العملية؟\n\n${fmtDate(t.date)} — ${t.source} — ${fmt(t.amount)}\n\nستنتقل إلى سلة المحذوفات ويمكنك استعادتها خلال 30 يوم.`)) return;
+  const at = nowIso();
+  await runOp({ type: 'deleteTx', id, deletedAt: at, updatedAt: at }, 'تم نقل العملية إلى سلة المحذوفات (30 يوم)',
+    { label: 'تراجع', run: () => restoreTx(id) });
 }
 
 /* ============================ الرئيسية ============================ */
 function renderDashboard() {
   const t0 = today(), monthStart = t0.slice(0, 8) + '01';
   const inMonth = state.tx.filter(t => t.date >= monthStart && t.date <= t0);
-  const exp = inMonth.filter(t => t.kind === 'expense'), inc = inMonth.filter(t => t.kind === 'income');
-  const expT = sum(exp, t => t.amount), incT = sum(inc, t => t.amount);
+  const exp = inMonth.filter(t => t.kind === 'expense'), inc = inMonth.filter(isRealIncome);
+  const adv = inMonth.filter(isAdvance);
+  const expT = sum(exp, t => t.amount), incT = sum(inc, t => t.amount), advT = sum(adv, t => t.amount);
   const cycles = creditCycles();
   const creditOpen = sum(cycles, c => c.total);
   const next = cycles[0];
-  const loansOpen = sum(state.tx.filter(t => isLoan(t) && !t.loanSettled), t => t.amount);
+  const loansOpen = sum(state.tx.filter(t => isLoan(t) && !loanIsSettled(t)), t => loanRemaining(t));
 
   let alert = '';
   if (next) {
@@ -244,7 +515,8 @@ function renderDashboard() {
     ${alert}
     <div class="stats">
       <div class="stat red"><div class="lbl">مصروفات الشهر</div><div class="val">${fmt(expT)}</div><div class="sub">${exp.length} عملية</div></div>
-      <div class="stat green"><div class="lbl">إيرادات الشهر</div><div class="val">${fmt(incT)}</div><div class="sub">${inc.length} عملية</div></div>
+      <div class="stat green"><div class="lbl">إيرادات الشهر</div><div class="val">${fmt(incT)}</div><div class="sub">${inc.length} عملية${adv.length ? ' • بدون السلف' : ''}</div></div>
+      ${adv.length ? `<div class="stat"><div class="lbl">سلف مستلمة هذا الشهر</div><div class="val">${fmt(advT)}</div><div class="sub">${adv.length} سلفة • ليست إيرادًا (في تبويب الاقتراض)</div></div>` : ''}
       <div class="stat"><div class="lbl">الصافي</div><div class="val" style="color:${incT - expT >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(incT - expT)}</div></div>
       <div class="stat orange"><div class="lbl">التزامات الكريديت</div><div class="val">${fmt(creditOpen)}</div><div class="sub">${next ? 'أقرب سداد: ' + fmtDate(next.due) : 'لا توجد مستحقات'}</div></div>
       <div class="stat red"><div class="lbl">قروض مفتوحة</div><div class="val">${fmt(loansOpen)}</div></div>
@@ -433,8 +705,9 @@ function renderLog() {
     (!from || t.date >= from) && (!to || t.date <= to) &&
     (!q || norm([t.source, t.notes, t.counterparty, ...t.items.map(i => i.name)].join(' ')).includes(q))
   ));
-  const e = sum(list.filter(t => t.kind === 'expense'), t => t.amount), i = sum(list.filter(t => t.kind === 'income'), t => t.amount);
-  $('#log-total').textContent = `${list.length} عملية • مصروفات ${fmt(e)} • إيرادات ${fmt(i)}`;
+  const e = sum(list.filter(t => t.kind === 'expense'), t => t.amount), i = sum(list.filter(isRealIncome), t => t.amount), a = sum(list.filter(isAdvance), t => t.amount);
+  $('#log-total').textContent = `${list.length} عملية • مصروفات ${fmt(e)} • إيرادات ${fmt(i)}` + (a ? ` • سلف ${fmt(a)}` : '');
+  renderTrashBadges();
   $('#log-list').innerHTML = txTable(list);
   bindRowActions($('#log-list'));
   logFiltered = list;
@@ -506,17 +779,19 @@ function runQuery() {
       + groupTable('حسب طريقة الدفع', groupSum(rows, r => L.method[r.t.method]))
       + groupTable('حسب الشهر', groupSum(rows, monthKey).sort((a, b) => a.key.localeCompare(b.key)));
   } else if (type === 'income') {
-    rows = state.tx.filter(t => t.kind === 'income' && inRange(t)).map(t => ({ t, amount: t.amount }));
-    title = 'إيرادات الفترة';
+    rows = state.tx.filter(t => isRealIncome(t) && inRange(t)).map(t => ({ t, amount: t.amount }));
+    title = 'إيرادات الفترة (بدون السلف)';
+    const advRows = state.tx.filter(t => isAdvance(t) && inRange(t));
+    if (advRows.length) extraStats = `<div class="stat"><div class="lbl">سلف مستلمة في الفترة (غير محسوبة كإيراد)</div><div class="val">${fmt(sum(advRows, t => t.amount))}</div><div class="sub">${advRows.length} سلفة</div></div>`;
     groups = groupTable('حسب نوع الإيراد', groupSum(rows, r => L.incomeType[r.t.incomeType]))
       + groupTable('حسب الجهة', groupSum(rows, r => r.t.source))
       + groupTable('حسب الشهر', groupSum(rows, monthKey).sort((a, b) => a.key.localeCompare(b.key)));
   } else if (type === 'loans') {
     rows = state.tx.filter(t => isLoan(t) && inRange(t)).map(t => ({ t, amount: t.amount }));
     title = 'قروض الفترة';
-    const open = sum(rows.filter(r => !r.t.loanSettled), r => r.amount);
-    extraStats = `<div class="stat red"><div class="lbl">غير مسدد</div><div class="val">${fmt(open)}</div></div>
-      <div class="stat green"><div class="lbl">مسدد</div><div class="val">${fmt(sum(rows, r => r.amount) - open)}</div></div>`;
+    const open = sum(rows.filter(r => !loanIsSettled(r.t)), r => loanRemaining(r.t));
+    extraStats = `<div class="stat red"><div class="lbl">متبقي غير مسدد</div><div class="val">${fmt(open)}</div></div>
+      <div class="stat green"><div class="lbl">مسدد</div><div class="val">${fmt(sum(rows, r => loanPaid(r.t)))}</div></div>`;
     groups = groupTable('حسب الجهة / المُقرض', groupSum(rows, r => r.t.counterparty || 'غير محدد'))
       + groupTable('حسب النوع', groupSum(rows, r => r.t.kind === 'income' ? 'سلفة (إيراد)' : 'اقتراض لمصروف'));
   }
@@ -632,44 +907,164 @@ function renderCredit() {
   };
 }
 
+/* ============================ سلة المحذوفات (30 يوم) ============================ */
+const TRASH_DAYS = 30;
+function trashList() {
+  const now = Date.now();
+  return state.allTx.filter(t => t.deletedAt && now - (Date.parse(t.deletedAt) || now) <= TRASH_DAYS * 864e5)
+    .sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
+}
+function trashDaysLeft(t) {
+  const d = Date.parse(t.deletedAt); if (isNaN(d)) return TRASH_DAYS;
+  return Math.max(0, Math.ceil((d + TRASH_DAYS * 864e5 - Date.now()) / 864e5));
+}
+function renderTrashBadges() {
+  const n = trashList().length;
+  ['#btn-trash-log', '#btn-trash-settings'].forEach(sel => {
+    const b = $(sel); if (!b) return;
+    const c = b.querySelector('.trash-count');
+    if (c) { c.textContent = n; c.classList.toggle('hidden', !n); }
+  });
+}
+function openTrash() {
+  const m = $('#trash-modal'); if (!m) return;
+  renderTrash();
+  m.classList.remove('hidden');
+}
+function closeTrash() { const m = $('#trash-modal'); if (m) m.classList.add('hidden'); }
+function renderTrash() {
+  const box = $('#trash-list'); if (!box) return;
+  const list = trashList();
+  $('#trash-summary').textContent = list.length ? `${list.length} عملية في السلة — تُحذف نهائيًا تلقائيًا بعد 30 يوم من الحذف` : '';
+  box.innerHTML = list.length ? `<div class="trash-list">${list.map(t => `<div class="trash-item">
+      <div class="trash-main"><strong>${esc(t.source)}</strong>
+        <div class="details">${fmtDate(t.date)} • ${esc(txType(t))} • حُذفت ${fmtDate(String(t.deletedAt).slice(0, 10))}</div></div>
+      <div class="trash-side"><span class="amt ${t.kind === 'expense' ? 'exp' : 'inc'}">${t.kind === 'expense' ? '−' : '+'}${num(t.amount)}</span>
+        <span class="pill ${trashDaysLeft(t) <= 5 ? 'orange' : 'gray'}">متبقي ${trashDaysLeft(t)} يوم</span></div>
+      <div class="trash-actions"><button class="btn small success" data-restore="${t.id}">↩ استعادة</button> <button class="btn small danger" data-purge="${t.id}">حذف نهائي</button></div>
+    </div>`).join('')}</div>` : '<div class="empty">سلة المحذوفات فارغة</div>';
+  box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => restoreTx(b.dataset.restore));
+  box.querySelectorAll('[data-purge]').forEach(b => b.onclick = () => purgeTx(b.dataset.purge));
+}
+async function restoreTx(id) {
+  const t = state.allTx.find(x => x.id === id); if (!t) return;
+  await runOp({ type: 'restoreTx', id, updatedAt: nowIso() }, 'تمت استعادة العملية ✓');
+  renderTrash();
+}
+async function purgeTx(id) {
+  const t = state.allTx.find(x => x.id === id); if (!t) return;
+  if (!confirm(`حذف نهائي لا يمكن التراجع عنه:\n\n${fmtDate(t.date)} — ${t.source} — ${fmt(t.amount)}`)) return;
+  await runOp({ type: 'purgeTx', id }, 'تم الحذف النهائي');
+  renderTrash();
+}
+
+/* ============================ السلف والقروض: السداد الجزئي ============================ */
+const loanPaysOf = id => state.loanPayments.filter(p => String(p.txId) === String(id)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+/** مسدد بالكامل: علامة loanSettled (ومنها الصفوف القديمة قبل السداد الجزئي) أو مجموع السدادات ≥ المبلغ */
+function loanIsSettled(t) {
+  if (t.loanSettled) return true;
+  const pays = loanPaysOf(t.id);
+  return pays.length > 0 && sum(pays, p => p.amount) >= t.amount - 0.009;
+}
+function loanPaid(t) {
+  const pays = loanPaysOf(t.id);
+  if (!pays.length) return t.loanSettled ? t.amount : 0;
+  const p = sum(pays, x => x.amount);
+  return t.loanSettled ? Math.max(p, t.amount) : p;
+}
+const loanRemaining = t => loanIsSettled(t) ? 0 : Math.max(0, Math.round((t.amount - loanPaid(t)) * 100) / 100);
+const isAdvance = t => t.kind === 'income' && t.incomeType === 'advance';
+const isRealIncome = t => t.kind === 'income' && t.incomeType !== 'advance';
+
+let loanPayTarget = null;
+function openLoanPay(id) {
+  const t = state.tx.find(x => x.id === id); if (!t) return;
+  const rem = loanRemaining(t);
+  if (!(rem > 0)) return toast('هذا القرض مسدد بالكامل', 'err');
+  loanPayTarget = id;
+  $('#lp-title').textContent = `سداد: ${t.counterparty || t.source} — ${fmtDate(t.date)}`;
+  $('#lp-info').innerHTML = `المبلغ الأصلي <strong>${fmt(t.amount)}</strong> • المسدد <strong>${fmt(loanPaid(t))}</strong> • المتبقي <strong class="exp">${fmt(rem)}</strong>`;
+  $('#lp-amount').value = rem; $('#lp-amount').max = rem;
+  $('#lp-date').value = today(); $('#lp-note').value = '';
+  $('#lp-err').textContent = '';
+  $('#loan-pay-modal').classList.remove('hidden');
+  setTimeout(() => { $('#lp-amount').focus(); $('#lp-amount').select(); }, 50);
+}
+function closeLoanPay() { $('#loan-pay-modal').classList.add('hidden'); loanPayTarget = null; }
+async function submitLoanPay(e) {
+  e.preventDefault();
+  const t = state.tx.find(x => x.id === loanPayTarget); if (!t) return closeLoanPay();
+  const rem = loanRemaining(t);
+  const amount = Math.round(Number($('#lp-amount').value) * 100) / 100;
+  if (!(amount > 0)) { $('#lp-err').textContent = 'أدخل مبلغًا صحيحًا'; return; }
+  if (amount > rem + 0.009) { $('#lp-err').textContent = `المبلغ أكبر من المتبقي (${fmt(rem)})`; return; }
+  const date = $('#lp-date').value || today();
+  const now = nowIso();
+  const payment = { id: 'lp' + uid(), txId: t.id, date, amount, note: $('#lp-note').value.trim(), createdAt: now };
+  closeLoanPay();
+  const full = amount >= rem - 0.009;
+  await runOp({ type: 'addLoanPayment', payment, updatedAt: now }, full ? 'تم سداد القرض بالكامل ✓' : `تم تسجيل سداد ${fmt(amount)} — المتبقي ${fmt(rem - amount)}`);
+}
+async function deleteLoanPayment(id) {
+  const p = state.loanPayments.find(x => x.id === id); if (!p) return;
+  if (!confirm(`حذف سداد ${fmt(p.amount)} بتاريخ ${fmtDate(p.date)}؟`)) return;
+  await runOp({ type: 'deleteLoanPayment', id }, 'تم حذف السداد');
+}
+
 /* ============================ الاقتراض ============================ */
 function renderLoans() {
   const loans = sortTx(state.tx.filter(isLoan));
-  const open = loans.filter(t => !t.loanSettled);
-  const byCp = groupSum(open.map(t => ({ t, amount: t.amount })), r => r.t.counterparty || 'غير محدد');
+  const open = loans.filter(t => !loanIsSettled(t));
+  const settled = loans.filter(loanIsSettled);
+  const byCp = groupSum(open.map(t => ({ t, amount: loanRemaining(t) })), r => r.t.counterparty || 'غير محدد');
+  const settledDate = t => t.loanSettled || (loanPaysOf(t.id).map(p => p.date).sort().pop() || '');
+  const card = t => {
+    const paid = loanPaid(t), rem = loanRemaining(t), done = loanIsSettled(t);
+    const pct = t.amount > 0 ? Math.min(100, Math.round(paid / t.amount * 100)) : 0;
+    const pays = loanPaysOf(t.id);
+    const legacy = !!t.loanSettled && !pays.length;
+    return `<div class="loan-card ${done ? 'done' : ''}" data-loan="${t.id}">
+      <div class="loan-head">
+        <div><strong>${esc(t.counterparty || t.source || '—')}</strong>
+          <span class="pill gray">${t.kind === 'income' ? 'سلفة (إيراد)' : 'اقتراض لمصروف'}</span>
+          ${done ? `<span class="pill green">مسدد${settledDate(t) ? ' ' + fmtDate(settledDate(t)) : ''}</span>` : paid > 0 ? '<span class="pill orange">مسدد جزئيًا</span>' : '<span class="pill red">مفتوح</span>'}
+          <div class="details">${fmtDate(t.date)}${t.source && t.source !== t.counterparty ? ' • ' + esc(t.source) : ''}${t.notes ? ' • 📝 ' + esc(t.notes) : ''}</div></div>
+        <div class="loan-actions">${done
+          ? `<button class="btn small" data-unsettle="${t.id}">إلغاء السداد</button>`
+          : `<button class="btn success small" data-payloan="${t.id}">💵 سداد</button>`}</div>
+      </div>
+      <div class="loan-nums">
+        <div><span class="muted small">المبلغ الأصلي</span><strong>${fmt(t.amount)}</strong></div>
+        <div><span class="muted small">المسدد حتى الآن</span><strong class="inc">${fmt(paid)}</strong></div>
+        <div><span class="muted small">المتبقي</span><strong class="${rem > 0 ? 'exp' : ''}" data-remaining="${t.id}">${fmt(rem)}</strong></div>
+      </div>
+      <div class="progress" title="${pct}%"><i style="width:${pct}%"></i><span>${pct}%</span></div>
+      ${pays.length ? `<details class="loan-history"><summary>سجل السداد (${pays.length})</summary>
+        <ul>${pays.map(p => `<li><span>${fmtDate(p.date)}</span><strong>${fmt(p.amount)}</strong><span class="muted">${esc(p.note || '')}</span>
+          <button type="button" class="btn-icon" data-dellp="${p.id}" title="حذف هذا السداد">🗑</button></li>`).join('')}</ul></details>`
+        : legacy ? '<div class="details">سُجّل كمسدّد بالكامل</div>' : ''}
+    </div>`;
+  };
   $('#view-loans').innerHTML = `
     <div class="stats">
-      <div class="stat red"><div class="lbl">قروض غير مسددة</div><div class="val">${fmt(sum(open, t => t.amount))}</div><div class="sub">${open.length} قرض</div></div>
-      <div class="stat green"><div class="lbl">قروض مسددة</div><div class="val">${fmt(sum(loans.filter(t => t.loanSettled), t => t.amount))}</div></div>
+      <div class="stat red"><div class="lbl">متبقي غير مسدد</div><div class="val" id="loans-open-total">${fmt(sum(open, loanRemaining))}</div><div class="sub">${open.length} قرض/سلفة</div></div>
+      <div class="stat green"><div class="lbl">إجمالي ما تم سداده</div><div class="val">${fmt(sum(loans, loanPaid))}</div><div class="sub">${settled.length} مسدد بالكامل</div></div>
       <div class="stat"><div class="lbl">إجمالي ما تم اقتراضه</div><div class="val">${fmt(sum(loans, t => t.amount))}</div></div>
     </div>
-    ${groupTable('المستحق لكل جهة (غير مسدد)', byCp)}
+    ${groupTable('المتبقي لكل جهة (غير مسدد)', byCp)}
     <div class="card">
-      <h2>كل القروض والسلف</h2>
-      ${loans.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>التاريخ</th><th>النوع</th><th>الجهة</th><th>البيان</th><th>المبلغ</th><th>الحالة</th><th></th></tr></thead>
-        <tbody>${loans.map(t => `<tr>
-          <td class="nowrap">${fmtDate(t.date)}</td>
-          <td class="nowrap">${t.kind === 'income' ? 'سلفة (إيراد)' : 'اقتراض لمصروف'}</td>
-          <td>${esc(t.counterparty || '—')}</td>
-          <td>${esc(t.source)}<div class="details">${t.notes ? esc(t.notes) : ''}</div></td>
-          <td class="amt">${fmt(t.amount)}</td>
-          <td>${t.loanSettled ? `<span class="pill green">مسدد ${fmtDate(t.loanSettled)}</span>` : '<span class="pill red">مفتوح</span>'}</td>
-          <td class="actions">${t.loanSettled
-            ? `<button class="btn small" data-unsettle="${t.id}">إلغاء السداد</button>`
-            : `<button class="btn success small" data-settle="${t.id}">✓ تم السداد</button>`}</td>
-        </tr>`).join('')}</tbody></table></div>` : '<div class="empty">لا توجد قروض</div>'}
-    </div>`;
-  $$('[data-settle]').forEach(b => b.onclick = () => {
-    const d = prompt('تاريخ السداد (YYYY-MM-DD):', today());
-    if (d === null) return;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast('صيغة التاريخ غير صحيحة', 'err');
-    mutate('settleLoan', { id: b.dataset.settle, date: d }, 'تم تسجيل السداد ✓');
-  });
-  $$('[data-unsettle]').forEach(b => b.onclick = () => {
-    if (confirm('إلغاء حالة السداد لهذا القرض؟')) mutate('settleLoan', { id: b.dataset.unsettle, date: '' }, 'تم الإلغاء');
+      <h2>القروض والسلف المفتوحة</h2>
+      ${open.length ? `<div class="loan-list">${open.map(card).join('')}</div>` : '<div class="empty">🎉 لا توجد قروض أو سلف مفتوحة</div>'}
+    </div>
+    ${settled.length ? `<div class="card"><details><summary><strong>القروض والسلف المسددة (${settled.length})</strong></summary>
+      <div class="loan-list" style="margin-top:.6rem">${settled.map(card).join('')}</div></details></div>` : ''}`;
+  $$('#view-loans [data-payloan]').forEach(b => b.onclick = () => openLoanPay(b.dataset.payloan));
+  $$('#view-loans [data-dellp]').forEach(b => b.onclick = () => deleteLoanPayment(b.dataset.dellp));
+  $$('#view-loans [data-unsettle]').forEach(b => b.onclick = () => {
+    if (confirm('إلغاء حالة السداد لهذا القرض؟ (سيتم حذف سجل السداد الجزئي إن وُجد)')) mutate('settleLoan', { id: b.dataset.unsettle, date: '', updatedAt: nowIso() }, 'تم الإلغاء');
   });
 }
+
 
 /* ============================ الإعدادات ============================ */
 function renderSettings() {
@@ -688,6 +1083,18 @@ function renderSettings() {
         ${url ? '<button class="btn danger" id="s-logout">تسجيل الخروج</button>' : ''}
       </div>
     </div>
+    <div class="card">
+      <div class="card-head"><h2>سلة المحذوفات</h2><button type="button" class="btn" id="btn-trash-settings">🗑 فتح سلة المحذوفات <span class="trash-count hidden"></span></button></div>
+      <p class="muted small">العمليات المحذوفة تبقى في السلة 30 يوم ويمكن استعادتها أو حذفها نهائيًا.</p>
+    </div>
+    ${url ? `<div class="card">
+      <h2>المزامنة</h2>
+      <p>الحالة: <span id="s-sync-state" class="pill ${syncQueue.length ? 'orange' : 'green'}">${esc(($('#sync') || {}).textContent || '')}</span>${lastSyncAt ? ` <span class="muted small">آخر مزامنة: ${new Date(lastSyncAt).toLocaleString('ar-EG-u-nu-latn')}</span>` : ''}</p>
+      ${syncQueue.length ? `<p>${syncQueue.length} تعديل محفوظ على الجهاز بانتظار الرفع إلى جوجل شيت.</p>` : ''}
+      ${rejectedOps.length ? `<div class="alert orange">⚠️ ${rejectedOps.length} عملية رفضها الشيت:<ul class="small">${rejectedOps.map(o => `<li>${esc(o.type)} — ${esc(o.rejectedReason || '')}</li>`).join('')}</ul>
+        <button class="btn small" id="s-retry-rejected">إعادة محاولة رفعها</button> <button class="btn small" id="s-dl-rejected">تنزيلها (JSON)</button></div>` : ''}
+      <button class="btn primary" id="s-sync-now">🔄 مزامنة الآن</button>
+    </div>` : ''}
     ${url && local.tx.length ? `<div class="card"><h2>نقل البيانات المحلية</h2>
       <p>يوجد ${local.tx.length} عملية محفوظة محليًا في هذا المتصفح.</p>
       <button class="btn primary" id="s-migrate">رفعها إلى جوجل شيت</button></div>` : ''}
@@ -713,7 +1120,10 @@ function renderSettings() {
     if (CFG.API_URL) return toast('الرابط مضبوط في config.js، احذفه من هناك لاستخدام الوضع المحلي', 'err');
     localStorage.removeItem(K.api); logout(); await load().catch(handleErr); renderSettings();
   };
-  if ($('#s-logout')) $('#s-logout').onclick = () => { logout(); showLogin(); };
+  if ($('#s-logout')) $('#s-logout').onclick = () => {
+    if (syncQueue.length && !confirm(`يوجد ${syncQueue.length} تعديل لم يُرفع بعد إلى جوجل شيت. سيبقى محفوظًا على هذا الجهاز ويُرفع بعد تسجيل الدخول. تسجيل الخروج؟`)) return;
+    logout(); showLogin();
+  };
   if ($('#s-migrate')) $('#s-migrate').onclick = async () => {
     if (!confirm(`رفع ${local.tx.length} عملية إلى جوجل شيت؟`)) return;
     if (await mutate('bulkSave', { tx: local.tx }, 'تم رفع البيانات ✓')) {
@@ -721,17 +1131,28 @@ function renderSettings() {
       renderSettings();
     }
   };
+  renderTrashBadges();
+  $('#btn-trash-settings').onclick = openTrash;
+  if ($('#s-sync-now')) $('#s-sync-now').onclick = async () => { authNeeded = authNeeded && !(getToken() || getPw()); syncError = ''; retryDelay = 15000; await syncFlush(); renderSettings(); };
+  if ($('#s-retry-rejected')) $('#s-retry-rejected').onclick = async () => {
+    syncQueue = syncQueue.concat(rejectedOps.map(o => { const c = { ...o }; delete c.rejectedReason; return c; }));
+    rejectedOps = []; saveQueue(); await syncFlush(); renderSettings();
+  };
+  if ($('#s-dl-rejected')) $('#s-dl-rejected').onclick = () => download(`rejected-ops-${today()}.json`, JSON.stringify(rejectedOps, null, 2), 'application/json');
   $('#s-xlsx').onclick = () => exportXlsx(state.tx);
   $('#s-csv').onclick = exportCsv;
   $('#s-json').onclick = () => download(`expenses-backup-${today()}.json`,
-    JSON.stringify({ tx: state.tx, payments: state.payments, settings: state.settings }, null, 2), 'application/json');
+    JSON.stringify({ tx: state.tx, payments: state.payments, loanPayments: state.loanPayments, settings: state.settings }, null, 2), 'application/json');
   $('#s-import').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const d = JSON.parse(await f.text());
       const tx = (d.tx || []).map(normTx);
       if (!tx.length) return toast('الملف لا يحتوي على عمليات', 'err');
-      if (confirm(`استيراد ${tx.length} عملية؟ (العمليات بنفس المعرف سيتم استبدالها)`)) await mutate('bulkSave', { tx }, 'تم الاستيراد ✓');
+      if (confirm(`استيراد ${tx.length} عملية؟ (العمليات بنفس المعرف سيتم استبدالها)`)) {
+        await mutate('bulkSave', { tx }, 'تم الاستيراد ✓');
+        for (const lp of (d.loanPayments || [])) if (lp && lp.id && !state.loanPayments.some(x => x.id === lp.id)) await runOp({ type: 'addLoanPayment', payment: lp });
+      }
     } catch { toast('ملف غير صالح', 'err'); }
   };
 }
@@ -743,7 +1164,7 @@ function download(name, content, type) {
 }
 function exportCsv() {
   const head = ['التاريخ', 'النوع', 'التصنيف', 'المصدر/البيان', 'البنود', 'المبلغ', 'طريقة الدفع', 'الجهة', 'العداد', 'البنزين', 'التفويل', 'ملاحظات', 'سداد الكريديت', 'سداد القرض'];
-  const rows = sortTx(state.tx).map(t => [t.date, L.kind[t.kind], txType(t), t.source, t.items.map(i => `${i.name}: ${i.amount}`).join(' | '),
+  const rows = sortTx(state.tx).filter(t => !t.deletedAt).map(t => [t.date, L.kind[t.kind], txType(t), t.source, t.items.map(i => `${i.name}: ${i.amount}`).join(' | '),
     t.amount, L.method[t.method] || '', t.counterparty, t.odometer, t.fuelType, L.fullTank[t.fullTank] || '', t.notes, t.creditSettled, t.loanSettled]);
   const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   download(`expenses-${today()}.csv`, '\uFEFF' + csv, 'text/csv;charset=utf-8');
@@ -1326,7 +1747,7 @@ function txNotesExport(t) {
   return p.join(' | ');
 }
 function exportXlsx(list) {
-  const all = sortTx(list || state.tx);
+  const all = sortTx((list || state.tx).filter(t => !t.deletedAt));
   const amt = v => ({ v: Number(v) || 0, s: XS.amount });
   const itemsTxt = t => t.items.map(i => `${i.name} (${num(i.amount)})`).join('، ');
   const odo = t => t.odometer === '' || t.odometer == null ? '' : { v: Number(t.odometer), s: XS.int };
@@ -1334,7 +1755,8 @@ function exportXlsx(list) {
   const mainRow = t => [t.date, L.kind[t.kind] || t.kind, txType(t), t.source || '', t.kind === 'expense' ? (L.method[t.method] || '') : '',
     amt(t.amount), itemsTxt(t), t.counterparty || '', odo(t), t.notes || ''];
 
-  const exp = all.filter(t => t.kind === 'expense'), inc = all.filter(t => t.kind === 'income');
+  const exp = all.filter(t => t.kind === 'expense'), incAll = all.filter(t => t.kind === 'income');
+  const inc = incAll.filter(isRealIncome), adv = incAll.filter(isAdvance);
   const expHead = ['التاريخ', 'التصنيف', 'جهة الإنفاق / البيان', 'طريقة الدفع', 'المبلغ', 'البنود', 'المُقرض', 'ملاحظات'];
   const expRow = t => [t.date, txType(t), t.source || '', L.method[t.method] || '', amt(t.amount), itemsTxt(t), t.method === 'loan' ? (t.counterparty || '') : '', t.notes || ''];
   const incHead = ['التاريخ', 'نوع الإيراد', 'الجهة', 'المبلغ', 'الجهة المُسلِّفة', 'ملاحظات'];
@@ -1357,7 +1779,8 @@ function exportXlsx(list) {
   const rows = [[T('ملخص مصروفاتي', XS.title)], [],
     H('البيان', 'عدد العمليات', 'الإجمالي')];
   rows.push(['إجمالي المصروفات', exp.length, amt(eT)]);
-  rows.push(['إجمالي الإيرادات', inc.length, amt(iT)]);
+  rows.push(['إجمالي الإيرادات الحقيقية (بدون السلف)', inc.length, amt(iT)]);
+  if (adv.length) rows.push(['سلف مستلمة (ليست إيرادًا — تُسدد)', adv.length, amt(sum(adv, t => t.amount))]);
   rows.push([T('الصافي (الإيرادات − المصروفات)', XS.totalLabel), T('', XS.totalLabel), { v: iT - eT, s: XS.total }]);
   const section = (title, groups, label, withPct = true) => {
     rows.push([]);
@@ -1372,13 +1795,13 @@ function exportXlsx(list) {
   section('المصروفات حسب طريقة الدفع', gs(exp, r => L.method[r.t.method]), 'طريقة الدفع');
   section('مصروفات السيارات حسب النوع', gs(cars, r => parseCarSource(r.t.source).type), 'نوع مصروف السيارة');
   section('المصروفات حسب جهة الإنفاق / البيان', gs(exp, r => r.t.source).slice(0, 30), 'جهة الإنفاق / البيان');
-  section('الإيرادات حسب النوع', gs(inc, r => txType(r.t)), 'نوع الإيراد');
+  section('الإيرادات الحقيقية حسب النوع', gs(inc, r => txType(r.t)), 'نوع الإيراد');
   section('المصروفات حسب الشهر', groupSum(exp.map(t => ({ t, amount: t.amount })), r => r.t.date.slice(0, 7)).sort((a, b) => a.key.localeCompare(b.key)), 'الشهر', false);
 
   const blob = buildXlsx([
     { name: 'كل العمليات', rows: [mainHead, ...all.map(mainRow)], widths: [13, 9, 16, 34, 17, 13, 34, 24, 13, 30] },
     { name: 'المصروفات', rows: [expHead, ...exp.map(expRow)], widths: [13, 16, 34, 17, 13, 34, 18, 30] },
-    { name: 'الإيرادات', rows: [incHead, ...inc.map(incRow)], widths: [13, 13, 30, 13, 22, 30] },
+    { name: 'الإيرادات', rows: [incHead, ...incAll.map(incRow)], widths: [13, 13, 30, 13, 22, 30] },
     { name: 'السيارات', rows: [carHead, ...cars.map(carRow)], widths: [13, 14, 18, 32, 13, 12, 13, 13, 17, 13, 30] },
     { name: 'ملخص', rows, widths: [36, 14, 16, 10], filter: false, freeze: false }
   ]);
@@ -1393,7 +1816,21 @@ function exportXlsx(list) {
 async function init() {
   $('#login-form').onsubmit = onLogin;
   $$('.tabs button').forEach(b => b.onclick = () => navTab(b.dataset.view));
-  $('#btn-refresh').onclick = () => load().catch(handleErr);
+  $('#btn-refresh').onclick = () => { syncError = ''; retryDelay = 15000; syncFlush(); };
+  $('#sync').onclick = () => {
+    if (authNeeded) { showLogin('سجّل الدخول لاستكمال المزامنة'); return; }
+    syncError = ''; retryDelay = 15000; syncFlush();
+  };
+  $('#btn-trash-log').onclick = openTrash;
+  $('#trash-close').onclick = closeTrash;
+  $('#trash-modal').onclick = e => { if (e.target.id === 'trash-modal') closeTrash(); };
+  $('#loan-pay-form').onsubmit = submitLoanPay;
+  $('#lp-cancel').onclick = closeLoanPay;
+  $('#loan-pay-modal').onclick = e => { if (e.target.id === 'loan-pay-modal') closeLoanPay(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeTrash(); closeLoanPay(); } });
+  window.addEventListener('online', () => { syncError = ''; retryDelay = 15000; updateSyncPill(); syncFlush(); });
+  window.addEventListener('offline', updateSyncPill);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isRemote() && !$('#app').classList.contains('hidden')) syncFlush(); });
 
   // النموذج
   $('#tx-form').onsubmit = onSubmit;
@@ -1419,7 +1856,12 @@ async function init() {
 
   resetForm();
 
-  if (apiUrl() && !getPw()) return showLogin();
+  loadQueue();
+  if (apiUrl() && !getToken() && !getPw()) {
+    // لا توجد جلسة: لو فيه تعديلات معلّقة محفوظة نطلب الدخول لاستكمال رفعها
+    return showLogin(syncQueue.length ? `سجّل الدخول لرفع ${syncQueue.length} تعديل محفوظ على الجهاز` : '');
+  }
+  // Local-First: نعرض المحفوظ على الجهاز فورًا ثم نزامن في الخلفية
   showApp();
   try { await load(); } catch (e) { handleErr(e); }
 }

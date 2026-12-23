@@ -212,3 +212,35 @@ td.nowrap{white-space:nowrap}
 .wiz-grid2 .wiz-full{width:100%;min-height:48px;justify-content:center;border-radius:12px;margin:0;font-size:.95rem}
 .wiz-odo-hint{display:block;margin:-.1rem 0 .3rem}
 .wiz-odo-hint:empty{display:none}
+
+/* ===== v5: مؤشر المزامنة، سلة المحذوفات، السداد الجزئي ===== */
+button.sync{font:inherit;font-size:.78rem;background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:.15rem .6rem;cursor:pointer;opacity:1;max-width:48vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.sync.pending{background:#fff3e0;color:#8a4b00;border-color:#ffd8a8}
+button.sync.warn{background:#fde9ea;color:#a1202a;border-color:#f1c3c6}
+.toast{display:flex;align-items:center;gap:.8rem;justify-content:center}
+.toast-action{font:inherit;font-weight:700;background:transparent;border:1px solid rgba(255,255,255,.6);color:#ffd86b;border-radius:8px;padding:.15rem .7rem;cursor:pointer}
+.trash-count{display:inline-block;min-width:1.3em;padding:0 .35em;border-radius:999px;background:var(--red);color:#fff;font-size:.78rem;line-height:1.5;text-align:center}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.5);display:flex;align-items:flex-start;justify-content:center;padding:1rem;overflow-y:auto}
+.modal-card{background:#fff;border-radius:var(--radius);box-shadow:0 10px 40px rgba(0,0,0,.25);padding:1rem 1.1rem;width:100%;max-width:640px;margin:auto}
+.modal-actions{display:flex;gap:.5rem;justify-content:flex-start;margin-top:.4rem}
+.loan-list{display:grid;gap:.8rem}
+.loan-card{border:1px solid var(--line);border-radius:12px;padding:.8rem .9rem;background:#fff}
+.loan-card.done{background:#f7fbf9}
+.loan-head{display:flex;justify-content:space-between;gap:.5rem;align-items:flex-start;flex-wrap:wrap}
+.loan-actions{display:flex;gap:.4rem}
+.loan-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;margin:.6rem 0 .4rem}
+.loan-nums>div{display:flex;flex-direction:column;background:var(--bg);border-radius:10px;padding:.35rem .55rem}
+.loan-nums strong{font-size:1rem}
+.progress{position:relative;height:16px;background:var(--line);border-radius:999px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--green);border-radius:999px;transition:width .3s}
+.progress span{position:absolute;inset:0;text-align:center;font-size:.72rem;line-height:16px;font-weight:700;color:var(--text)}
+.loan-history{margin-top:.5rem}
+.loan-history ul{list-style:none;padding:0;margin:.3rem 0 0}
+.loan-history li{display:flex;gap:.7rem;align-items:center;padding:.25rem 0;border-bottom:1px dashed var(--line);font-size:.9rem}
+.loan-history li .muted{flex:1}
+@media (max-width:480px){.brand{font-size:1rem}.top-actions{gap:.3rem}button.sync{max-width:44vw;font-size:.72rem}}
+.trash-list{display:grid;gap:.6rem}
+.trash-item{display:grid;grid-template-columns:1fr auto;gap:.3rem .8rem;border:1px solid var(--line);border-radius:12px;padding:.6rem .8rem;align-items:center}
+.trash-side{display:flex;flex-direction:column;align-items:flex-end;gap:.2rem}
+.trash-actions{grid-column:1/-1;display:flex;gap:.4rem;flex-wrap:wrap}
+.toast{max-width:min(92vw,460px);flex-wrap:wrap}
