@@ -376,6 +376,7 @@ async function onSubmit(e) {
   let source = $('#f-source').value.trim();
   const flow = wizFlow();
   if (flow === 'car') source = buildCarSource();
+  if (flow === 'income' && $('#f-incomeType').value === 'advance' && (!source || source === 'سلفة')) source = $('#f-counterparty').value.trim() || 'سلفة';
   if (flow === 'income' && !source) source = L.incomeType[$('#f-incomeType').value] || 'إيراد';
   if (!source) return toast(flow === 'general' ? 'اكتب جهة الإنفاق' : 'أدخل المصدر / البيان', 'err');
   if (flow === 'income' && $('#f-incomeType').value === 'advance' && !$('#f-counterparty').value.trim()) return toast('اكتب الجهة المُسلِّفة', 'err');
@@ -1026,7 +1027,7 @@ function wizDetails() {
   const flow = wizFlow();
   if (flow === 'income') {
     const adv = $('#f-incomeType').value === 'advance';
-    let h = `<div class="field"><label for="w-source">الجهة <span class="muted">(اختياري)</span></label>
+    let h = adv ? '' : `<div class="field"><label for="w-source">الجهة <span class="muted">(اختياري)</span></label>
       <input id="w-source" placeholder="مثال: الشركة، اسم الشخص..." value="${esc($('#f-source').value)}" autocomplete="off"></div>`;
     if (adv) h += `<div class="field wiz-lender"><label for="w-cp">الجهة المُسلِّفة</label>
       <input id="w-cp" placeholder="اسم الشخص / الجهة التي أعطتك السلفة" value="${esc($('#f-counterparty').value)}" autocomplete="off"></div>`;
@@ -1036,25 +1037,32 @@ function wizDetails() {
   }
   if (flow === 'general') {
     return `<div class="field"><label for="w-source">جهة الإنفاق</label>
-      <input id="w-source" placeholder="مثال: كارفور، الصيدلية، فاتورة الكهرباء..." value="${esc($('#f-source').value)}" autocomplete="off"></div>
+      <input id="w-source" placeholder="" value="${esc($('#f-source').value)}" autocomplete="off"></div>
       <div id="w-split"></div>` + prevNextHtml();
   }
   // سيارة
   const fuel = wiz.carType === 'بنزين';
   const ft = $('#f-fuelType').value, full = $('#f-fullTank').value === 'yes';
-  let h = `<div class="wiz-q">${esc(L.category[$('#f-category').value])} — ${esc(wiz.carType || '')}</div>
-    <div class="field"><label for="w-amount">المبلغ (ج.م)</label>
-      <input id="w-amount" class="wiz-amount small-amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="${esc($('#f-amount').value)}"></div>`;
+  let h = `<div class="wiz-q">${esc(L.category[$('#f-category').value])} — ${esc(wiz.carType || '')}</div>`;
   if (fuel) {
     h += `<div class="field"><label>نوع البنزين</label><div class="wiz-taps fuel-taps">` +
-      FUEL_TYPES.map(v => `<button type="button" class="wiz-tap ${ft === v ? 'sel' : ''}" data-fuel="${v}">${FUEL_LBL(v)}</button>`).join('') + `</div></div>
-    <div class="field"><label for="w-liters">عدد اللترات</label>
-      <div class="wiz-liters-row"><input id="w-liters" type="number" inputmode="decimal" min="0" step="0.01" placeholder="مثال: 35" value="${esc(wiz.liters)}">
-      <label class="check wiz-full"><input id="w-full" type="checkbox" ${full ? 'checked' : ''}> فوّلت للآخر</label></div></div>`;
+      FUEL_TYPES.map(v => `<button type="button" class="wiz-tap ${ft === v ? 'sel' : ''}" data-fuel="${v}">${FUEL_LBL(v)}</button>`).join('') + `</div></div>`;
+  }
+  // مصفوفة 2×2: المبلغ | عدد اللترات — فوّلت للآخر | قراءة العداد
+  h += `<div class="wiz-grid2">
+    <div class="field"><label for="w-amount">المبلغ (ج.م)</label>
+      <input id="w-amount" class="wiz-cell-input" type="number" inputmode="decimal" min="0" step="0.01" placeholder="" autocomplete="off" value="${esc($('#f-amount').value)}"></div>`;
+  if (fuel) {
+    h += `<div class="field"><label for="w-liters">عدد اللترات</label>
+      <input id="w-liters" class="wiz-cell-input" type="number" inputmode="decimal" min="0" step="0.01" placeholder="" autocomplete="off" value="${esc(wiz.liters)}"></div>
+    <div class="field"><label>التفويل</label>
+      <label class="check wiz-full"><input id="w-full" type="checkbox" ${full ? 'checked' : ''}> فوّلت للآخر</label></div>`;
   }
   h += `<div class="field"><label for="w-odo">قراءة العداد <span class="muted">(اختياري)</span></label>
-      <input id="w-odo" type="number" min="0" step="1" inputmode="numeric" placeholder="مثال: 125400" value="${esc($('#f-odometer').value)}"><small id="w-odo-hint-slot" class="muted"></small></div>
-    <div class="field"><label for="w-notes">ملاحظات أخرى <span class="muted">(اختياري)</span></label>
+      <input id="w-odo" class="wiz-cell-input" type="number" min="0" step="1" inputmode="numeric" placeholder="" autocomplete="off" value="${esc($('#f-odometer').value)}"></div>
+  </div>
+  <small id="w-odo-hint-slot" class="muted wiz-odo-hint"></small>
+  <div class="field wiz-mt"><label for="w-notes">ملاحظات أخرى <span class="muted">(اختياري)</span></label>
       <input id="w-notes" placeholder="اختياري" value="${esc($('#f-notes').value)}"></div>`;
   return h + prevNextHtml();
 }
@@ -1146,7 +1154,7 @@ function wizReview() {
     if (its.length) rows.push(['details', 'البنود', its.map(i => `${i.name} (${num(i.amount)})`).join('، ')]);
   }
   if (flow === 'income') {
-    rows.push(['details', 'الجهة', $('#f-source').value.trim() || '—']);
+    if (!adv) rows.push(['details', 'الجهة', $('#f-source').value.trim() || '—']);
     if (adv) rows.push(['details', 'الجهة المُسلِّفة', $('#f-counterparty').value.trim() || '—']);
   }
   if ($('#f-notes').value.trim()) rows.push(['details', 'ملاحظات', $('#f-notes').value.trim()]);
@@ -1174,7 +1182,6 @@ function bindReview() {
   $('#w-save').onclick = () => $('#tx-form').requestSubmit();
   $('#w-cancel').onclick = () => {
     const wasEdit = !!state.editingId;
-    if (!wasEdit && !confirm('إلغاء هذه العملية بدون حفظ؟')) return;
     navToBase(() => { resetForm(); show(wasEdit ? 'log' : 'add'); navReplace(); });
   };
 }
@@ -1272,16 +1279,29 @@ function zipStore(files) {
 }
 const xmlEsc = s => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const colName = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
-function sheetXml(rows, widths = []) {
-  const body = rows.map((r, ri) => `<row r="${ri + 1}">` + r.map((v, ci) => {
-    const ref = colName(ci) + (ri + 1), st = ri === 0 ? ' s="1"' : '';
-    if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
-    return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+// أنماط الخلايا
+const XS = { text: 0, header: 1, amount: 2, int: 4, title: 5, label: 6, total: 7, totalLabel: 8 };
+function sheetXml(sh) {
+  const rows = sh.rows, widths = sh.widths || [];
+  const body = rows.map((r, ri) => `<row r="${ri + 1}"${ri === 0 && sh.header !== false ? ' ht="22" customHeight="1"' : ''}>` + r.map((v, ci) => {
+    const ref = colName(ci) + (ri + 1);
+    let val = v, st = 0;
+    if (v && typeof v === 'object') { val = v.v; st = v.s || 0; }
+    else if (ri === 0 && sh.header !== false) st = XS.header;
+    const sa = st ? ` s="${st}"` : '';
+    if (typeof val === 'number' && isFinite(val)) return `<c r="${ref}"${sa}><v>${val}</v></c>`;
+    if (val === '' || val == null) return st ? `<c r="${ref}"${sa}/>` : '';
+    return `<c r="${ref}" t="inlineStr"${sa}><is><t xml:space="preserve">${xmlEsc(val)}</t></is></c>`;
   }).join('') + '</row>').join('');
   const cols = widths.length ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
+  const freeze = sh.freeze !== false ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' : '';
+  const nCols = Math.max(1, ...rows.map(r => r.length));
+  const filter = sh.filter !== false && rows.length ? `<autoFilter ref="A1:${colName(nCols - 1)}${rows.length}"/>` : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${body}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"${sh.active ? ' tabSelected="1"' : ''}>${freeze}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/>${cols}<sheetData>${body}</sheetData>${filter}<pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
 }
+const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF1D2433"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="14"/><color rgb="FF2F6BFF"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCE6FF"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF3E0"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFBFC7D6"/></left><right style="thin"><color rgb="FFBFC7D6"/></right><top style="thin"><color rgb="FFBFC7D6"/></top><bottom style="thin"><color rgb="FFBFC7D6"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 function buildXlsx(sheets) {
   const files = [
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1289,12 +1309,11 @@ function buildXlsx(sheets) {
     { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
     { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>` },
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>` },
     { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
-    { name: 'xl/styles.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EFFF"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs></styleSheet>` },
-    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows, s.widths) }))
+    { name: 'xl/styles.xml', data: STYLES_XML },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(Object.assign({}, s, { active: i === 0 })) }))
   ];
   return zipStore(files);
 }
@@ -1307,10 +1326,62 @@ function txNotesExport(t) {
   return p.join(' | ');
 }
 function exportXlsx(list) {
-  const rows = [['التاريخ', 'النوع', 'التصنيف', 'الوصف/الجهة', 'طريقة الدفع', 'المبلغ', 'البنود/الملاحظات']];
-  sortTx(list || state.tx).forEach(t => rows.push([t.date, L.kind[t.kind] || t.kind, txType(t), t.source || '',
-    t.kind === 'expense' ? (L.method[t.method] || '') : '', Number(t.amount) || 0, txNotesExport(t)]));
-  const blob = buildXlsx([{ name: 'العمليات', rows, widths: [13, 9, 15, 32, 16, 12, 45] }]);
+  const all = sortTx(list || state.tx);
+  const amt = v => ({ v: Number(v) || 0, s: XS.amount });
+  const itemsTxt = t => t.items.map(i => `${i.name} (${num(i.amount)})`).join('، ');
+  const odo = t => t.odometer === '' || t.odometer == null ? '' : { v: Number(t.odometer), s: XS.int };
+  const mainHead = ['التاريخ', 'النوع', 'التصنيف', 'الوصف/الجهة', 'طريقة الدفع', 'المبلغ', 'البنود', 'الجهة المُسلِّفة / المُقرض', 'قراءة العداد', 'ملاحظات'];
+  const mainRow = t => [t.date, L.kind[t.kind] || t.kind, txType(t), t.source || '', t.kind === 'expense' ? (L.method[t.method] || '') : '',
+    amt(t.amount), itemsTxt(t), t.counterparty || '', odo(t), t.notes || ''];
+
+  const exp = all.filter(t => t.kind === 'expense'), inc = all.filter(t => t.kind === 'income');
+  const expHead = ['التاريخ', 'التصنيف', 'جهة الإنفاق / البيان', 'طريقة الدفع', 'المبلغ', 'البنود', 'المُقرض', 'ملاحظات'];
+  const expRow = t => [t.date, txType(t), t.source || '', L.method[t.method] || '', amt(t.amount), itemsTxt(t), t.method === 'loan' ? (t.counterparty || '') : '', t.notes || ''];
+  const incHead = ['التاريخ', 'نوع الإيراد', 'الجهة', 'المبلغ', 'الجهة المُسلِّفة', 'ملاحظات'];
+  const incRow = t => [t.date, txType(t), t.source || '', amt(t.amount), t.incomeType === 'advance' ? (t.counterparty || '') : '', t.notes || ''];
+
+  const cars = exp.filter(t => t.category && t.category !== 'other');
+  const carHead = ['التاريخ', 'السيارة', 'نوع مصروف السيارة', 'الوصف', 'نوع البنزين', 'عدد اللترات', 'فوّلت للآخر', 'قراءة العداد', 'طريقة الدفع', 'المبلغ', 'ملاحظات'];
+  const carRow = t => {
+    const p = parseCarSource(t.source);
+    const fuel = p.type === 'بنزين';
+    return [t.date, L.category[t.category] || t.category, p.type, t.source || '', fuel && t.fuelType ? FUEL_LBL(t.fuelType) : '',
+      fuel && p.liters ? { v: Number(p.liters), s: XS.amount } : '', fuel ? (t.fullTank === 'yes' ? 'نعم' : t.fullTank === 'no' ? 'لا' : '') : '',
+      odo(t), L.method[t.method] || '', amt(t.amount), t.notes || ''];
+  };
+
+  // ملخص
+  const T = (v, st = XS.label) => ({ v, s: st });
+  const eT = sum(exp, t => t.amount), iT = sum(inc, t => t.amount);
+  const H = (...hs) => hs.map(h => ({ v: h, s: XS.header }));
+  const rows = [[T('ملخص مصروفاتي', XS.title)], [],
+    H('البيان', 'عدد العمليات', 'الإجمالي')];
+  rows.push(['إجمالي المصروفات', exp.length, amt(eT)]);
+  rows.push(['إجمالي الإيرادات', inc.length, amt(iT)]);
+  rows.push([T('الصافي (الإيرادات − المصروفات)', XS.totalLabel), T('', XS.totalLabel), { v: iT - eT, s: XS.total }]);
+  const section = (title, groups, label, withPct = true) => {
+    rows.push([]);
+    rows.push([T(title, XS.title)]);
+    rows.push(withPct ? H(label, 'عدد العمليات', 'الإجمالي', 'النسبة') : H(label, 'عدد العمليات', 'الإجمالي'));
+    const tot = sum(groups, g => g.total) || 1;
+    groups.forEach(g => rows.push(withPct ? [g.key, g.count, amt(g.total), (g.total / tot * 100).toFixed(1) + '%'] : [g.key, g.count, amt(g.total)]));
+    if (!groups.length) rows.push(['لا توجد بيانات']);
+  };
+  const gs = (arr, fn) => groupSum(arr.map(t => ({ t, amount: t.amount })), fn);
+  section('المصروفات حسب التصنيف', gs(exp, r => txType(r.t)), 'التصنيف');
+  section('المصروفات حسب طريقة الدفع', gs(exp, r => L.method[r.t.method]), 'طريقة الدفع');
+  section('مصروفات السيارات حسب النوع', gs(cars, r => parseCarSource(r.t.source).type), 'نوع مصروف السيارة');
+  section('المصروفات حسب جهة الإنفاق / البيان', gs(exp, r => r.t.source).slice(0, 30), 'جهة الإنفاق / البيان');
+  section('الإيرادات حسب النوع', gs(inc, r => txType(r.t)), 'نوع الإيراد');
+  section('المصروفات حسب الشهر', groupSum(exp.map(t => ({ t, amount: t.amount })), r => r.t.date.slice(0, 7)).sort((a, b) => a.key.localeCompare(b.key)), 'الشهر', false);
+
+  const blob = buildXlsx([
+    { name: 'كل العمليات', rows: [mainHead, ...all.map(mainRow)], widths: [13, 9, 16, 34, 17, 13, 34, 24, 13, 30] },
+    { name: 'المصروفات', rows: [expHead, ...exp.map(expRow)], widths: [13, 16, 34, 17, 13, 34, 18, 30] },
+    { name: 'الإيرادات', rows: [incHead, ...inc.map(incRow)], widths: [13, 13, 30, 13, 22, 30] },
+    { name: 'السيارات', rows: [carHead, ...cars.map(carRow)], widths: [13, 14, 18, 32, 13, 12, 13, 13, 17, 13, 30] },
+    { name: 'ملخص', rows, widths: [36, 14, 16, 10], filter: false, freeze: false }
+  ]);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = `masrofaty-${today()}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove();

@@ -203,3 +203,12 @@ td.nowrap{white-space:nowrap}
 .btn-del{color:var(--red);border-color:#f1c3c6;background:#fff7f7;padding:.2rem .55rem;font-size:.82rem}
 .log-head-actions{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
 #wiz-progress:empty,#wiz-chips:empty{display:none}
+
+/* ===== v4: مصفوفة 2×2 لبيانات السيارة ===== */
+.wiz-grid2{display:grid;grid-template-columns:1fr 1fr;gap:.2rem .7rem;margin:.3rem 0 .2rem}
+.wiz-grid2 .field{margin-bottom:.45rem;min-width:0}
+.wiz-grid2 .field label{font-size:.88rem}
+.wiz-cell-input{font-size:1.25rem;font-weight:700;text-align:center;padding:.55rem .4rem;border-radius:12px;min-height:48px}
+.wiz-grid2 .wiz-full{width:100%;min-height:48px;justify-content:center;border-radius:12px;margin:0;font-size:.95rem}
+.wiz-odo-hint{display:block;margin:-.1rem 0 .3rem}
+.wiz-odo-hint:empty{display:none}
